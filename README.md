@@ -10,13 +10,13 @@ A free web page that turns a Vietnamese document into **one A4 PDF: the English 
 
 1. Get a free key: go to <https://aistudio.google.com>, sign in, **Get API key → Create API key**.
 2. Open the page, tap **Settings**, paste the key (once per browser).
-3. Choose the file and tap **Translate**.
+3. Choose the file. Translation starts by itself.
 4. If part of a scan is hard to read, the page shows you that piece of the image: correct the Vietnamese text and tap **Continue**.
-5. Download the PDF and send it back through Zalo or Messenger.
+5. Tap **Share PDF** and choose Zalo or Messenger.
 
-## Setting up another phone (one tap)
+## Personal link (nothing to set up)
 
-Settings → **Make setup link**, then send the link (e.g. on Zalo). Opening it saves the key and your terms on that device and removes them from the address bar. The part of the link after `#` is never sent to GitHub. Treat the link like a password and delete the message afterwards. **Remove key from this device** deletes it again.
+Settings (bottom of the page) → **Make personal link**, then send it, e.g. on Zalo. Whoever opens that link can translate straight away: the key and your terms are inside the part after `#`, which is read on every visit and never sent to GitHub. On iPhone, open it in Safari and use Share → **Add to Home Screen** to get a "Translator" icon that keeps working. Treat the link like a password: anyone who has it can use your free quota.
 
 ## Keeping the key safe
 
