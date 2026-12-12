@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VI → EN document translator</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ec,#16130f);--card:light-dark(#fff,#221e19);--ink:light-dark(#1d1a16,#eee8df);--mute:light-dark(#6b645a,#a89f92);--line:light-dark(#e2dcd2,#3a342c);--acc:#b3261e;--acc-ink:#fff;--warn:light-dark(#8a5a00,#f0b44c);--ok:light-dark(#1d6b3a,#6fd39a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:28px;line-height:1.1;margin:8px 0 4px}
+.sub{color:var(--mute);margin:0 0 18px}
+section,details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 14px}
+summary{cursor:pointer;font-weight:600;min-height:28px}
+h2{font-size:18px;margin:0 0 10px}
+label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+input[type=text],input[type=password],textarea{width:100%;font:16px/1.4 inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
+textarea{min-height:120px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 20px;border-radius:12px;border:0;background:var(--acc);color:var(--acc-ink);font:600 16px/1 inherit;cursor:pointer;text-decoration:none}
+button.sec,.btn.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #2b6cdf;outline-offset:2px}
+.pick{display:flex;flex-direction:column;align-items:center;gap:6px;border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;cursor:pointer}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.pick b{font-size:17px}.pick span{color:var(--mute);font-size:14px}
+#thumbs{display:flex;gap:8px;overflow-x:auto;padding:8px 0}
+#thumbs figure{margin:0;flex:none;text-align:center;font-size:12px;color:var(--mute)}
+#thumbs img{height:110px;border:1px solid var(--line);border-radius:6px;display:block}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.status{padding:12px 14px;border-radius:10px;background:var(--card);border:1px solid var(--line);margin:0 0 14px;font-weight:500}
+.status.err{border-color:var(--acc);color:var(--acc)}.status.warn{color:var(--warn)}.status.ok{color:var(--ok)}
+#q-list{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+#q-list li{border:1px solid var(--line);border-radius:12px;padding:12px}
+#q-list img{max-width:100%;max-height:220px;display:block;margin:0 auto 8px;border-radius:6px;border:1px solid var(--line)}
+#q-list textarea{min-height:0;font:16px/1.4 inherit}
+.q-text{font-weight:600;margin:0 0 4px}.q-read{margin:0;color:var(--mute);font-size:14px}
+.paper{background:#fff;color:#111;border-radius:6px;padding:28px 26px;font:15px/1.45 "Times New Roman",Tinos,"Liberation Serif",serif;box-shadow:0 1px 4px #0003;overflow-x:auto}
+.paper h1{font-size:19px;text-align:center}.paper h2{font-size:16px;text-align:center}.paper h3{font-size:15px}
+.paper p{margin:0 0 6px}.paper .center{text-align:center}.paper .right{text-align:right}.paper .justify{text-align:justify}
+.paper table{width:100%;border-collapse:collapse;margin:0 0 8px}.paper td,.paper th{vertical-align:top;padding:2px 6px}
+.paper table.grid td,.paper table.grid th{border:1px solid #444}
+.paper img{max-width:180px;display:block;margin:0 auto 6px}
+.paper .page-break{border-top:2px dashed #bbb;margin:14px 0}
+.paper span.q{background:#ffe48a;outline:1px solid #d9a400}
+.hint{font-size:14px;color:var(--mute);margin:6px 0 0}
+.check{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:15px;color:var(--ink)}.check input{width:22px;height:22px;flex:none;margin-top:1px}
+.notes ul{margin:6px 0 12px;padding-left:20px}.notes li{margin:0 0 6px}.notes .ctx{display:block;color:var(--mute);font-size:14px}
+.notes h3{font-size:15px;margin:10px 0 2px}
+details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
+</style>
+</head>
+<body>
+<main>
+<h1>VI → EN document translator</h1>
+<p class="sub">Choose a Vietnamese PDF, Word file or photos. You get one A4 PDF with the English translation first and the original Vietnamese pages after it.</p>
+
+<div id="status" class="status" hidden></div>
+
+<details id="settings">
+  <summary>Settings — Gemini key, model, my terms</summary>
+  <label for="api-key">Free Gemini API key (from aistudio.google.com → Get API key). Saved only in this browser.</label>
+  <input id="api-key" type="password" autocomplete="off" placeholder="AIza…">
+  <label for="model">Model</label>
+  <input id="model" type="text" list="models" value="gemini-flash-latest">
+  <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
+  <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
+  <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
+  <label for="my-terms">My terms — one per line, <code>Vietnamese = English</code>. These override the built-in list.</label>
+  <textarea id="my-terms" placeholder="Phòng Hành chính - Nhân sự = Administration and Human Resources Division"></textarea>
+</details>
+
+<section>
+  <h2>1. Choose the document</h2>
+  <label class="pick" for="file"><b>Tap to choose a PDF, Word file or photos</b><span>One PDF or .docx, or several photos of the same document (in page order)</span>
+    <input id="file" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*" multiple></label>
+  <div id="picked" hidden>
+    <p id="file-name" class="hint"></p>
+    <div id="thumbs"></div>
+  </div>
+  <div class="row"><button id="go" disabled>Translate</button></div>
+</section>
+
+<section id="review" hidden>
+  <h2>2. Check the parts that are hard to read</h2>
+  <p class="hint">Look at each picture. If the Vietnamese text below it is wrong, correct it. The translation is made from your corrected text.</p>
+  <ol id="q-list"></ol>
+  <div class="row"><button id="continue">Continue</button></div>
+</section>
+
+<section id="checks" class="notes" hidden>
+  <h2>3. Please look at these points</h2>
+  <div id="num-box" hidden>
+    <h3>Numbers that do not match</h3>
+    <p class="hint">An automatic check compares every number in the Vietnamese with the English. Fix the English below if something is really missing or wrong.</p>
+    <ul id="num-list"></ul>
+  </div>
+  <div id="todo-box" hidden>
+    <h3>Suggested corrections (not applied automatically)</h3>
+    <ul id="todo-list"></ul>
+  </div>
+  <p class="hint">Edit the English below if needed, then:</p>
+  <div class="row"><button id="make-pdf">Make the PDF</button></div>
+</section>
+
+<section id="result" hidden>
+  <h2>English translation</h2>
+  <p class="hint">You can tap the text below and edit it, then press “Make PDF again”.</p>
+  <div id="preview" class="paper" contenteditable="true" spellcheck="false"></div>
+  <div id="fixed-box" class="notes" hidden>
+    <h3>Corrected by the double-check</h3>
+    <ul id="fixed-list"></ul>
+  </div>
+  <details class="vi"><summary>Show the Vietnamese text the AI read</summary><div id="vi-preview" class="paper"></div></details>
+</section>
+
+<section id="done" hidden>
+  <h2>Your PDF</h2>
+  <div class="row">
+    <a id="download" class="btn" href="#">Download</a>
+    <a id="open-pdf" class="btn sec" href="#" target="_blank" rel="noopener">Open</a>
+    <button id="remake-pdf" class="sec">Make PDF again</button>
+  </div>
+  <p class="hint">On a phone, after downloading, share the PDF back to Zalo or Messenger from your Downloads/Files.</p>
+</section>
+</main>
+
+<!--LIBS-->
+<script>
+/*PROMPT*/
+/*GLOSSARY*/
+/*APP*/
+</script>
+</body>
+</html>

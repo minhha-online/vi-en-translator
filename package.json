@@ -1,0 +1,18 @@
+{
+  "name": "vi-en-translator",
+  "version": "1.0.0",
+  "description": "Translate Vietnamese official documents to English and merge into one A4 PDF",
+  "scripts": {
+    "build": "node build.mjs && cp dist/index.html index.html"
+  },
+  "dependencies": {
+    "docx-preview": "^0.4.1",
+    "html-to-pdfmake": "^2.6.2",
+    "html2canvas": "^1.4.1",
+    "jszip": "^3.10.2",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.10.38",
+    "pdfmake": "^0.2.23"
+  },
+  "private": true
+}
