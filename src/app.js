@@ -319,17 +319,17 @@ async function reviewHtml(viHtml, enHtml) {
   return Array.isArray(r.fixes) ? r.fixes : [];
 }
 
-// apply reviewer fixes inside single text nodes; anything else is listed for the user
+// apply reviewer fixes inside text nodes (every occurrence); fixes whose text cannot be found are listed for the user
 function applyFixes(enHtml, fixes) {
   const doc = parse(enHtml);
-  const done = [], notDone = [];
+  const done = [], notDone = [], seen = new Set();
   for (const f of fixes) {
-    if (!f.find || f.find === f.replace) continue;
+    if (!f.find || f.find === f.replace || seen.has(f.find + '\u0000' + f.replace)) continue;
+    seen.add(f.find + '\u0000' + f.replace);
     const tw = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-    const hits = [];
-    for (let n; (n = tw.nextNode());) { let i = -1; while ((i = n.nodeValue.indexOf(f.find, i + 1)) >= 0) hits.push(n); }
-    if (hits.length === 1) { hits[0].nodeValue = hits[0].nodeValue.replace(f.find, f.replace); done.push(f); }
-    else notDone.push(f);
+    let hits = 0;
+    for (let n; (n = tw.nextNode());) if (n.nodeValue.includes(f.find)) { n.nodeValue = n.nodeValue.split(f.find).join(f.replace); hits++; }
+    (hits ? done : notDone).push(f);
   }
   return { html: doc.body.innerHTML, done, notDone };
 }
@@ -572,11 +572,15 @@ async function onMakePdf() {
     if (state.pdfUrl) URL.revokeObjectURL(state.pdfUrl);
     state.pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     const name = `${state.baseName}_VI-EN.pdf`;
-    const a = $('#download'); a.href = state.pdfUrl; a.download = name; a.textContent = `Download ${name}`;
+    state.pdfFile = new File([bytes], name, { type: 'application/pdf' });
+    let canShare = false; try { canShare = !!navigator.canShare?.({ files: [state.pdfFile] }); } catch {}
+    show('#share-pdf', canShare);
+    $('#download').classList.toggle('sec', canShare);
+    const a = $('#download'); a.href = state.pdfUrl; a.download = name; a.textContent = canShare ? 'Download' : `Download ${name}`;
     $('#open-pdf').href = state.pdfUrl;
     show('#done'); setPhase('done');
-    status('PDF ready.', 'ok');
-    $('#done').scrollIntoView({ behavior: 'smooth' });
+    status('Done! Tap “Share PDF” to send it.', 'ok');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) { fail(new Error('Could not make the PDF: ' + e.message)); }
   finally { $('#go').disabled = false; }
 }
@@ -591,39 +595,50 @@ $('#model').addEventListener('change', e => store.set('model', e.target.value.tr
 $('#my-terms').addEventListener('change', e => store.set('myTerms', e.target.value));
 $('#double-check').addEventListener('change', e => store.set('doubleCheck', e.target.checked ? '1' : '0'));
 
-// one-tap setup link: #setup=<key and terms>. The part after # never leaves the phone (GitHub does not receive it).
+// Personal link: #setup=<key and terms>. The part after # never leaves the phone (GitHub does not receive it).
+// The key is read from the link on EVERY visit and the link is left as it is, so the same link (or a home-screen
+// icon made from it) always works, even where iPhone keeps home-screen apps' storage separate from Safari.
 const b64url = str => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64url = b => new TextDecoder().decode(b64ToBytes(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)));
-{
+function readLink() {
   const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+)$/);
-  if (m) {
-    history.replaceState(null, '', location.pathname + location.search);   // remove the key from the address bar and history entry
-    try {
-      const cfg = JSON.parse(unb64url(m[1]));
-      if (cfg.k) { store.set('apiKey', cfg.k); $('#api-key').value = cfg.k; }
-      if (cfg.t) { store.set('myTerms', cfg.t); $('#my-terms').value = cfg.t; }
-      status('This device is set up. You can start translating — no need to paste anything.', 'ok');
-    } catch { status('This setup link is damaged. Ask for a new one.', 'err'); }
-  }
+  if (!m) return;
+  try {
+    const cfg = JSON.parse(unb64url(m[1]));
+    if (cfg.k) { store.set('apiKey', cfg.k); $('#api-key').value = cfg.k; }
+    if (cfg.t) { store.set('myTerms', cfg.t); $('#my-terms').value = cfg.t; }
+    state.fromLink = !!cfg.k;
+  } catch { status('This link is damaged. Ask for a new one.', 'err'); }
 }
+readLink();
+window.addEventListener('hashchange', readLink);
 $('#make-link').addEventListener('click', async () => {
   const k = $('#api-key').value.trim();
   if (!k) { status('Paste your Gemini key first, then make the link.', 'err'); return; }
   const url = location.origin + location.pathname + '#setup=' + b64url(JSON.stringify({ k, t: $('#my-terms').value.trim() || undefined }));
   const box = $('#setup-link'); box.value = url; box.hidden = false; box.select();
-  if (navigator.share) { try { await navigator.share({ title: 'Translator setup', text: 'Tap to set up the translator:', url }); return; } catch {} }
-  try { await navigator.clipboard.writeText(url); status('Setup link copied. Paste it in Zalo or Messenger to your sister.', 'ok'); }
+  if (navigator.share) { try { await navigator.share({ title: 'Translator', text: 'Translator — tap to open:', url }); return; } catch {} }
+  try { await navigator.clipboard.writeText(url); status('Personal link copied. Paste it in Zalo or Messenger to your sister.', 'ok'); }
   catch { status('Copy the link in the box below and send it.', 'warn'); }
 });
 $('#forget-key').addEventListener('click', () => { store.set('apiKey', ''); $('#api-key').value = ''; status('The key was removed from this device.', 'ok'); });
-if (!store.get('apiKey', '')) $('#settings').open = true;
+if (!store.get('apiKey', '')) { $('#settings').open = true; status('First time here: paste your free Gemini key in Settings at the bottom of the page.', 'warn'); }
 
 $('#file').addEventListener('change', async e => {
   for (const id of ['#review', '#checks', '#result', '#done']) show(id, false);
   setPhase('idle');
-  try { await loadFiles(e.target.files); } catch (err) { fail(err); }
+  try {
+    await loadFiles(e.target.files);
+    // start straight away: nothing else to tap
+    if (state.pages.length && store.get('apiKey', '').trim()) { $('#status').scrollIntoView({ behavior: 'smooth', block: 'center' }); await onTranslate(); }
+  } catch (err) { fail(err); }
+  e.target.value = '';   // choosing the same file again starts again
 });
 $('#go').addEventListener('click', onTranslate);
+$('#share-pdf').addEventListener('click', async () => {
+  try { await navigator.share({ files: [state.pdfFile], title: state.pdfFile.name }); }
+  catch (e) { if (e.name !== 'AbortError') status('Sharing did not work here. Use Download instead.', 'warn'); }
+});
 $('#continue').addEventListener('click', continueAfterQuestions);
 $('#make-pdf').addEventListener('click', onMakePdf);
 $('#remake-pdf').addEventListener('click', onMakePdf);

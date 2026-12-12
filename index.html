@@ -4,9 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VI → EN document translator</title>
+<meta name="apple-mobile-web-app-title" content="Translator">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f4f1ec,#16130f);--card:light-dark(#fff,#221e19);--ink:light-dark(#1d1a16,#eee8df);--mute:light-dark(#6b645a,#a89f92);--line:light-dark(#e2dcd2,#3a342c);--acc:#b3261e;--acc-ink:#fff;--warn:light-dark(#8a5a00,#f0b44c);--ok:light-dark(#1d6b3a,#6fd39a)}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:860px;margin:0 auto;padding:20px 16px 60px}
 h1{font-size:28px;line-height:1.1;margin:8px 0 4px}
@@ -21,6 +26,7 @@ button,.btn{display:inline-flex;align-items:center;justify-content:center;min-he
 button.sec,.btn.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
 button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:3px solid #2b6cdf;outline-offset:2px}
+button.big{min-height:56px;font-size:18px;padding:0 26px}
 .pick{display:flex;flex-direction:column;align-items:center;gap:6px;border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;cursor:pointer}
 .pick input{position:absolute;opacity:0;width:1px;height:1px}
 .pick b{font-size:17px}.pick span{color:var(--mute);font-size:14px}
@@ -53,39 +59,20 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 </head>
 <body>
 <main>
-<h1>VI → EN document translator</h1>
-<p class="sub">Choose a Vietnamese PDF, Word file or photos. You get one A4 PDF with the English translation first and the original Vietnamese pages after it.</p>
+<h1>VI → EN translator</h1>
+<p class="sub">Choose a Vietnamese PDF, Word file or photos. You get one A4 PDF: English translation first, original Vietnamese after.</p>
 
 <div id="status" class="status" hidden></div>
 
-<details id="settings">
-  <summary>Settings — Gemini key, model, my terms</summary>
-  <label for="api-key">Free Gemini API key (from aistudio.google.com → Get API key). Saved only in this browser.</label>
-  <input id="api-key" type="password" autocomplete="off" placeholder="AIza…">
-  <label for="model">Model</label>
-  <input id="model" type="text" list="models" value="gemini-flash-latest">
-  <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
-  <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
-  <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
-  <div class="share">
-    <h3>Set up your sister's phone (or another device)</h3>
-    <p class="hint">Makes a link that saves your key and your terms on the other device in one tap. Send it only to people you trust, then delete the message.</p>
-    <div class="row"><button id="make-link" class="sec">Make setup link</button><button id="forget-key" class="sec">Remove key from this device</button></div>
-    <input id="setup-link" type="text" readonly hidden aria-label="Setup link">
+<section id="done" hidden>
+  <h2>Your PDF is ready</h2>
+  <div class="row">
+    <button id="share-pdf" class="big" hidden>Share PDF (Zalo, Messenger…)</button>
+    <a id="download" class="btn" href="#">Download</a>
+    <a id="open-pdf" class="btn sec" href="#" target="_blank" rel="noopener">Open</a>
+    <button id="remake-pdf" class="sec">Make PDF again</button>
   </div>
-  <label for="my-terms">My terms — one per line, <code>Vietnamese = English</code>. These override the built-in list.</label>
-  <textarea id="my-terms" placeholder="Phòng Hành chính - Nhân sự = Administration and Human Resources Division"></textarea>
-</details>
-
-<section>
-  <h2>1. Choose the document</h2>
-  <label class="pick" for="file"><b>Tap to choose a PDF, Word file or photos</b><span>One PDF or .docx, or several photos of the same document (in page order)</span>
-    <input id="file" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*" multiple></label>
-  <div id="picked" hidden>
-    <p id="file-name" class="hint"></p>
-    <div id="thumbs"></div>
-  </div>
-  <div class="row"><button id="go" disabled>Translate</button></div>
+  <p class="hint">Tap “Share PDF” and choose Zalo or Messenger.</p>
 </section>
 
 <section id="review" hidden>
@@ -110,6 +97,21 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
   <div class="row"><button id="make-pdf">Make the PDF</button></div>
 </section>
 
+
+<section>
+  <h2>1. Choose the document</h2>
+  <label class="pick" for="file"><b>Tap to choose a PDF, Word file or photos</b><span>One PDF or .docx, or several photos of the same document (in page order)</span>
+    <input id="file" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*" multiple></label>
+  <div id="picked" hidden>
+    <p id="file-name" class="hint"></p>
+    <div id="thumbs"></div>
+  </div>
+  <p class="hint">Translation starts by itself after you choose the file.</p>
+  <div class="row"><button id="go" class="sec" disabled>Translate again</button></div>
+</section>
+
+
+
 <section id="result" hidden>
   <h2>English translation</h2>
   <p class="hint">You can tap the text below and edit it, then press “Make PDF again”.</p>
@@ -121,15 +123,24 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
   <details class="vi"><summary>Show the Vietnamese text the AI read</summary><div id="vi-preview" class="paper"></div></details>
 </section>
 
-<section id="done" hidden>
-  <h2>Your PDF</h2>
-  <div class="row">
-    <a id="download" class="btn" href="#">Download</a>
-    <a id="open-pdf" class="btn sec" href="#" target="_blank" rel="noopener">Open</a>
-    <button id="remake-pdf" class="sec">Make PDF again</button>
+<details id="settings">
+  <summary>Settings — Gemini key, model, my terms</summary>
+  <label for="api-key">Free Gemini API key (from aistudio.google.com → Get API key). Saved only in this browser.</label>
+  <input id="api-key" type="password" autocomplete="off" placeholder="AIza…">
+  <label for="model">Model</label>
+  <input id="model" type="text" list="models" value="gemini-flash-latest">
+  <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
+  <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
+  <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
+  <div class="share">
+    <h3>Personal link for your sister (or another device)</h3>
+    <p class="hint">Makes a link with your key and your terms inside. Whoever opens it can translate right away, with nothing to paste. Send it only to people you trust; anyone with the link can use your free quota.</p>
+    <div class="row"><button id="make-link" class="sec">Make personal link</button><button id="forget-key" class="sec">Remove key from this device</button></div>
+    <input id="setup-link" type="text" readonly hidden aria-label="Setup link">
   </div>
-  <p class="hint">On a phone, after downloading, share the PDF back to Zalo or Messenger from your Downloads/Files.</p>
-</section>
+  <label for="my-terms">My terms — one per line, <code>Vietnamese = English</code>. These override the built-in list.</label>
+  <textarea id="my-terms" placeholder="Phòng Hành chính - Nhân sự = Administration and Human Resources Division"></textarea>
+</details>
 </main>
 
 <script>!function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"function"==typeof define&&define.amd?define(["exports"],e):e((t=t||self).PDFLib={})}(this,(function(t){"use strict";
@@ -255,7 +266,7 @@ NAMES, PLACES, DATES, MONEY
 - Vietnamese personal names WITHOUT diacritics, same capitalisation pattern: "TRẦN THỊ MINH ANH" -> "TRAN THI MINH ANH", "Lê Văn Bình" -> "Le Van Binh".
 - A field that asks for a name "in Vietnamese" (e.g. "Tên công ty viết bằng tiếng Việt") keeps the Vietnamese words without diacritics: "CÔNG TY CỔ PHẦN XUẤT NHẬP KHẨU HOÀNG MINH" -> "CONG TY CO PHAN XUAT NHAP KHAU HOANG MINH".
 - Place names without diacritics, administrative unit translated after the name: "Phường Khương Mai" -> "Khuong Mai Ward", "Quận Thanh Xuân" -> "Thanh Xuan District", "Thành phố Hà Nội" -> "Hanoi City", "tỉnh Thái Bình" -> "Thai Binh Province", "Xã An Hòa" -> "An Hoa Commune", "Tổ 16" -> "Residential Group 16", "ngõ 2" -> "Lane 2", "ngách 5" -> "Alley 5", "Số 50" (house) -> "No. 50", "Khu đô thị Linh Đàm" -> "Linh Dam Urban Area", "Lô 40" -> "Lot 40".
-- Nationality "Việt Nam" -> "Vietnamese".
+- Only in a NATIONALITY field: "Quốc tịch: Việt Nam" -> "Nationality: Vietnamese". Everywhere else (addresses, names of the country) "Việt Nam" -> "Vietnam", e.g. "Thành phố Hà Nội, Việt Nam" -> "Hanoi City, Vietnam".
 - Organisation names: translate them ("Ủy ban nhân dân phường X" -> "People's Committee of X Ward"). If the document prints an official English/foreign name, use that exactly.
 - Dates as day, month name, year: "22/03/1997" -> "22 March 1997"; "ngày 08 tháng 12 năm 2020" -> "8 December 2020"; "Hà Nội, ngày 19 tháng 11 năm 2025" -> "Hanoi, 19 November 2025".
 - Money: "9.000.000.000 đồng" -> "VND 9,000,000,000"; in words: "Chín tỷ đồng" -> "Nine billion Vietnamese dong". Decimal commas become points ("2,67" -> "2.67"), thousands dots become commas.
@@ -324,10 +335,10 @@ CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM = SOCIALIST REPUBLIC OF VIETNAM
 Hội đồng nhân dân (HĐND) = People's Council
 Chủ tịch = Chairperson
 Phó Chủ tịch = Vice Chairperson
-TM. (thay mặt) = ON BEHALF OF
-KT. (ký thay) = FOR (signed on behalf of)
-TL. (thừa lệnh) = BY ORDER OF
-TUQ. (thừa ủy quyền) = BY AUTHORISATION OF
+TM. = ON BEHALF OF (e.g. "TM. ỦY BAN NHÂN DÂN" = "ON BEHALF OF THE PEOPLE'S COMMITTEE")
+KT. = FOR (e.g. "KT. TRƯỞNG PHÒNG" = "FOR THE HEAD OF DIVISION")
+TL. = BY ORDER OF
+TUQ. = BY AUTHORISATION OF
 Số: = No.:
 Giấy chứng nhận kết hôn = MARRIAGE CERTIFICATE
 Giấy khai sinh = BIRTH CERTIFICATE
@@ -731,17 +742,17 @@ async function reviewHtml(viHtml, enHtml) {
   return Array.isArray(r.fixes) ? r.fixes : [];
 }
 
-// apply reviewer fixes inside single text nodes; anything else is listed for the user
+// apply reviewer fixes inside text nodes (every occurrence); fixes whose text cannot be found are listed for the user
 function applyFixes(enHtml, fixes) {
   const doc = parse(enHtml);
-  const done = [], notDone = [];
+  const done = [], notDone = [], seen = new Set();
   for (const f of fixes) {
-    if (!f.find || f.find === f.replace) continue;
+    if (!f.find || f.find === f.replace || seen.has(f.find + '\u0000' + f.replace)) continue;
+    seen.add(f.find + '\u0000' + f.replace);
     const tw = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-    const hits = [];
-    for (let n; (n = tw.nextNode());) { let i = -1; while ((i = n.nodeValue.indexOf(f.find, i + 1)) >= 0) hits.push(n); }
-    if (hits.length === 1) { hits[0].nodeValue = hits[0].nodeValue.replace(f.find, f.replace); done.push(f); }
-    else notDone.push(f);
+    let hits = 0;
+    for (let n; (n = tw.nextNode());) if (n.nodeValue.includes(f.find)) { n.nodeValue = n.nodeValue.split(f.find).join(f.replace); hits++; }
+    (hits ? done : notDone).push(f);
   }
   return { html: doc.body.innerHTML, done, notDone };
 }
@@ -984,11 +995,15 @@ async function onMakePdf() {
     if (state.pdfUrl) URL.revokeObjectURL(state.pdfUrl);
     state.pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     const name = `${state.baseName}_VI-EN.pdf`;
-    const a = $('#download'); a.href = state.pdfUrl; a.download = name; a.textContent = `Download ${name}`;
+    state.pdfFile = new File([bytes], name, { type: 'application/pdf' });
+    let canShare = false; try { canShare = !!navigator.canShare?.({ files: [state.pdfFile] }); } catch {}
+    show('#share-pdf', canShare);
+    $('#download').classList.toggle('sec', canShare);
+    const a = $('#download'); a.href = state.pdfUrl; a.download = name; a.textContent = canShare ? 'Download' : `Download ${name}`;
     $('#open-pdf').href = state.pdfUrl;
     show('#done'); setPhase('done');
-    status('PDF ready.', 'ok');
-    $('#done').scrollIntoView({ behavior: 'smooth' });
+    status('Done! Tap “Share PDF” to send it.', 'ok');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) { fail(new Error('Could not make the PDF: ' + e.message)); }
   finally { $('#go').disabled = false; }
 }
@@ -1003,39 +1018,50 @@ $('#model').addEventListener('change', e => store.set('model', e.target.value.tr
 $('#my-terms').addEventListener('change', e => store.set('myTerms', e.target.value));
 $('#double-check').addEventListener('change', e => store.set('doubleCheck', e.target.checked ? '1' : '0'));
 
-// one-tap setup link: #setup=<key and terms>. The part after # never leaves the phone (GitHub does not receive it).
+// Personal link: #setup=<key and terms>. The part after # never leaves the phone (GitHub does not receive it).
+// The key is read from the link on EVERY visit and the link is left as it is, so the same link (or a home-screen
+// icon made from it) always works, even where iPhone keeps home-screen apps' storage separate from Safari.
 const b64url = str => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64url = b => new TextDecoder().decode(b64ToBytes(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)));
-{
+function readLink() {
   const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+)$/);
-  if (m) {
-    history.replaceState(null, '', location.pathname + location.search);   // remove the key from the address bar and history entry
-    try {
-      const cfg = JSON.parse(unb64url(m[1]));
-      if (cfg.k) { store.set('apiKey', cfg.k); $('#api-key').value = cfg.k; }
-      if (cfg.t) { store.set('myTerms', cfg.t); $('#my-terms').value = cfg.t; }
-      status('This device is set up. You can start translating — no need to paste anything.', 'ok');
-    } catch { status('This setup link is damaged. Ask for a new one.', 'err'); }
-  }
+  if (!m) return;
+  try {
+    const cfg = JSON.parse(unb64url(m[1]));
+    if (cfg.k) { store.set('apiKey', cfg.k); $('#api-key').value = cfg.k; }
+    if (cfg.t) { store.set('myTerms', cfg.t); $('#my-terms').value = cfg.t; }
+    state.fromLink = !!cfg.k;
+  } catch { status('This link is damaged. Ask for a new one.', 'err'); }
 }
+readLink();
+window.addEventListener('hashchange', readLink);
 $('#make-link').addEventListener('click', async () => {
   const k = $('#api-key').value.trim();
   if (!k) { status('Paste your Gemini key first, then make the link.', 'err'); return; }
   const url = location.origin + location.pathname + '#setup=' + b64url(JSON.stringify({ k, t: $('#my-terms').value.trim() || undefined }));
   const box = $('#setup-link'); box.value = url; box.hidden = false; box.select();
-  if (navigator.share) { try { await navigator.share({ title: 'Translator setup', text: 'Tap to set up the translator:', url }); return; } catch {} }
-  try { await navigator.clipboard.writeText(url); status('Setup link copied. Paste it in Zalo or Messenger to your sister.', 'ok'); }
+  if (navigator.share) { try { await navigator.share({ title: 'Translator', text: 'Translator — tap to open:', url }); return; } catch {} }
+  try { await navigator.clipboard.writeText(url); status('Personal link copied. Paste it in Zalo or Messenger to your sister.', 'ok'); }
   catch { status('Copy the link in the box below and send it.', 'warn'); }
 });
 $('#forget-key').addEventListener('click', () => { store.set('apiKey', ''); $('#api-key').value = ''; status('The key was removed from this device.', 'ok'); });
-if (!store.get('apiKey', '')) $('#settings').open = true;
+if (!store.get('apiKey', '')) { $('#settings').open = true; status('First time here: paste your free Gemini key in Settings at the bottom of the page.', 'warn'); }
 
 $('#file').addEventListener('change', async e => {
   for (const id of ['#review', '#checks', '#result', '#done']) show(id, false);
   setPhase('idle');
-  try { await loadFiles(e.target.files); } catch (err) { fail(err); }
+  try {
+    await loadFiles(e.target.files);
+    // start straight away: nothing else to tap
+    if (state.pages.length && store.get('apiKey', '').trim()) { $('#status').scrollIntoView({ behavior: 'smooth', block: 'center' }); await onTranslate(); }
+  } catch (err) { fail(err); }
+  e.target.value = '';   // choosing the same file again starts again
 });
 $('#go').addEventListener('click', onTranslate);
+$('#share-pdf').addEventListener('click', async () => {
+  try { await navigator.share({ files: [state.pdfFile], title: state.pdfFile.name }); }
+  catch (e) { if (e.name !== 'AbortError') status('Sharing did not work here. Use Download instead.', 'warn'); }
+});
 $('#continue').addEventListener('click', continueAfterQuestions);
 $('#make-pdf').addEventListener('click', onMakePdf);
 $('#remake-pdf').addEventListener('click', onMakePdf);

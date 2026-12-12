@@ -50,7 +50,7 @@ NAMES, PLACES, DATES, MONEY
 - Vietnamese personal names WITHOUT diacritics, same capitalisation pattern: "TRẦN THỊ MINH ANH" -> "TRAN THI MINH ANH", "Lê Văn Bình" -> "Le Van Binh".
 - A field that asks for a name "in Vietnamese" (e.g. "Tên công ty viết bằng tiếng Việt") keeps the Vietnamese words without diacritics: "CÔNG TY CỔ PHẦN XUẤT NHẬP KHẨU HOÀNG MINH" -> "CONG TY CO PHAN XUAT NHAP KHAU HOANG MINH".
 - Place names without diacritics, administrative unit translated after the name: "Phường Khương Mai" -> "Khuong Mai Ward", "Quận Thanh Xuân" -> "Thanh Xuan District", "Thành phố Hà Nội" -> "Hanoi City", "tỉnh Thái Bình" -> "Thai Binh Province", "Xã An Hòa" -> "An Hoa Commune", "Tổ 16" -> "Residential Group 16", "ngõ 2" -> "Lane 2", "ngách 5" -> "Alley 5", "Số 50" (house) -> "No. 50", "Khu đô thị Linh Đàm" -> "Linh Dam Urban Area", "Lô 40" -> "Lot 40".
-- Nationality "Việt Nam" -> "Vietnamese".
+- Only in a NATIONALITY field: "Quốc tịch: Việt Nam" -> "Nationality: Vietnamese". Everywhere else (addresses, names of the country) "Việt Nam" -> "Vietnam", e.g. "Thành phố Hà Nội, Việt Nam" -> "Hanoi City, Vietnam".
 - Organisation names: translate them ("Ủy ban nhân dân phường X" -> "People's Committee of X Ward"). If the document prints an official English/foreign name, use that exactly.
 - Dates as day, month name, year: "22/03/1997" -> "22 March 1997"; "ngày 08 tháng 12 năm 2020" -> "8 December 2020"; "Hà Nội, ngày 19 tháng 11 năm 2025" -> "Hanoi, 19 November 2025".
 - Money: "9.000.000.000 đồng" -> "VND 9,000,000,000"; in words: "Chín tỷ đồng" -> "Nine billion Vietnamese dong". Decimal commas become points ("2,67" -> "2.67"), thousands dots become commas.

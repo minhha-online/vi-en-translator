@@ -7,10 +7,10 @@ CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM = SOCIALIST REPUBLIC OF VIETNAM
 Hội đồng nhân dân (HĐND) = People's Council
 Chủ tịch = Chairperson
 Phó Chủ tịch = Vice Chairperson
-TM. (thay mặt) = ON BEHALF OF
-KT. (ký thay) = FOR (signed on behalf of)
-TL. (thừa lệnh) = BY ORDER OF
-TUQ. (thừa ủy quyền) = BY AUTHORISATION OF
+TM. = ON BEHALF OF (e.g. "TM. ỦY BAN NHÂN DÂN" = "ON BEHALF OF THE PEOPLE'S COMMITTEE")
+KT. = FOR (e.g. "KT. TRƯỞNG PHÒNG" = "FOR THE HEAD OF DIVISION")
+TL. = BY ORDER OF
+TUQ. = BY AUTHORISATION OF
 Số: = No.:
 Giấy chứng nhận kết hôn = MARRIAGE CERTIFICATE
 Giấy khai sinh = BIRTH CERTIFICATE

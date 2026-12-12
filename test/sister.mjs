@@ -1,0 +1,20 @@
+// Simulates the sister: opens the personal link on a fresh phone, picks a file, nothing else.
+import { createRequire } from 'node:module';
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const file = process.argv[2];
+const b = await chromium.launch({ proxy: { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } });
+const ctx = await b.newContext({ ...devices['iPhone 13'] });
+const p = await ctx.newPage();
+const link = 'http://localhost:8765/index.html#setup=' + Buffer.from(JSON.stringify({ k: 'proxy-injected' })).toString('base64url');
+await p.goto(link);
+console.log('settings closed:', !(await p.$eval('#settings', d => d.open)), '| link kept in address bar:', p.url().includes('#setup='));
+await p.screenshot({ path: 'out/sister-0-open.png' });
+const t0 = Date.now();
+await p.setInputFiles('#file', file);
+await p.waitForFunction(() => ['questions', 'checks', 'done', 'error'].includes(document.body.dataset.phase), null, { timeout: 900000 });
+const phase = await p.evaluate(() => document.body.dataset.phase);
+console.log('phase:', phase, Math.round((Date.now() - t0) / 1000) + 's |', await p.textContent('#status'));
+console.log('models:', JSON.stringify(await p.evaluate(() => window.__app.state.log.map(l => l.model))));
+await p.screenshot({ path: 'out/sister-1-end.png' });
+console.log('checks:', JSON.stringify(await p.evaluate(() => window.__app.state.checks)));
+await b.close();

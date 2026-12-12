@@ -4,9 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VI → EN document translator</title>
+<meta name="apple-mobile-web-app-title" content="Translator">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f4f1ec,#16130f);--card:light-dark(#fff,#221e19);--ink:light-dark(#1d1a16,#eee8df);--mute:light-dark(#6b645a,#a89f92);--line:light-dark(#e2dcd2,#3a342c);--acc:#b3261e;--acc-ink:#fff;--warn:light-dark(#8a5a00,#f0b44c);--ok:light-dark(#1d6b3a,#6fd39a)}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:860px;margin:0 auto;padding:20px 16px 60px}
 h1{font-size:28px;line-height:1.1;margin:8px 0 4px}
@@ -21,6 +26,7 @@ button,.btn{display:inline-flex;align-items:center;justify-content:center;min-he
 button.sec,.btn.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
 button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:3px solid #2b6cdf;outline-offset:2px}
+button.big{min-height:56px;font-size:18px;padding:0 26px}
 .pick{display:flex;flex-direction:column;align-items:center;gap:6px;border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;cursor:pointer}
 .pick input{position:absolute;opacity:0;width:1px;height:1px}
 .pick b{font-size:17px}.pick span{color:var(--mute);font-size:14px}
@@ -53,39 +59,20 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 </head>
 <body>
 <main>
-<h1>VI → EN document translator</h1>
-<p class="sub">Choose a Vietnamese PDF, Word file or photos. You get one A4 PDF with the English translation first and the original Vietnamese pages after it.</p>
+<h1>VI → EN translator</h1>
+<p class="sub">Choose a Vietnamese PDF, Word file or photos. You get one A4 PDF: English translation first, original Vietnamese after.</p>
 
 <div id="status" class="status" hidden></div>
 
-<details id="settings">
-  <summary>Settings — Gemini key, model, my terms</summary>
-  <label for="api-key">Free Gemini API key (from aistudio.google.com → Get API key). Saved only in this browser.</label>
-  <input id="api-key" type="password" autocomplete="off" placeholder="AIza…">
-  <label for="model">Model</label>
-  <input id="model" type="text" list="models" value="gemini-flash-latest">
-  <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
-  <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
-  <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
-  <div class="share">
-    <h3>Set up your sister's phone (or another device)</h3>
-    <p class="hint">Makes a link that saves your key and your terms on the other device in one tap. Send it only to people you trust, then delete the message.</p>
-    <div class="row"><button id="make-link" class="sec">Make setup link</button><button id="forget-key" class="sec">Remove key from this device</button></div>
-    <input id="setup-link" type="text" readonly hidden aria-label="Setup link">
+<section id="done" hidden>
+  <h2>Your PDF is ready</h2>
+  <div class="row">
+    <button id="share-pdf" class="big" hidden>Share PDF (Zalo, Messenger…)</button>
+    <a id="download" class="btn" href="#">Download</a>
+    <a id="open-pdf" class="btn sec" href="#" target="_blank" rel="noopener">Open</a>
+    <button id="remake-pdf" class="sec">Make PDF again</button>
   </div>
-  <label for="my-terms">My terms — one per line, <code>Vietnamese = English</code>. These override the built-in list.</label>
-  <textarea id="my-terms" placeholder="Phòng Hành chính - Nhân sự = Administration and Human Resources Division"></textarea>
-</details>
-
-<section>
-  <h2>1. Choose the document</h2>
-  <label class="pick" for="file"><b>Tap to choose a PDF, Word file or photos</b><span>One PDF or .docx, or several photos of the same document (in page order)</span>
-    <input id="file" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*" multiple></label>
-  <div id="picked" hidden>
-    <p id="file-name" class="hint"></p>
-    <div id="thumbs"></div>
-  </div>
-  <div class="row"><button id="go" disabled>Translate</button></div>
+  <p class="hint">Tap “Share PDF” and choose Zalo or Messenger.</p>
 </section>
 
 <section id="review" hidden>
@@ -110,6 +97,21 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
   <div class="row"><button id="make-pdf">Make the PDF</button></div>
 </section>
 
+
+<section>
+  <h2>1. Choose the document</h2>
+  <label class="pick" for="file"><b>Tap to choose a PDF, Word file or photos</b><span>One PDF or .docx, or several photos of the same document (in page order)</span>
+    <input id="file" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*" multiple></label>
+  <div id="picked" hidden>
+    <p id="file-name" class="hint"></p>
+    <div id="thumbs"></div>
+  </div>
+  <p class="hint">Translation starts by itself after you choose the file.</p>
+  <div class="row"><button id="go" class="sec" disabled>Translate again</button></div>
+</section>
+
+
+
 <section id="result" hidden>
   <h2>English translation</h2>
   <p class="hint">You can tap the text below and edit it, then press “Make PDF again”.</p>
@@ -121,15 +123,24 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
   <details class="vi"><summary>Show the Vietnamese text the AI read</summary><div id="vi-preview" class="paper"></div></details>
 </section>
 
-<section id="done" hidden>
-  <h2>Your PDF</h2>
-  <div class="row">
-    <a id="download" class="btn" href="#">Download</a>
-    <a id="open-pdf" class="btn sec" href="#" target="_blank" rel="noopener">Open</a>
-    <button id="remake-pdf" class="sec">Make PDF again</button>
+<details id="settings">
+  <summary>Settings — Gemini key, model, my terms</summary>
+  <label for="api-key">Free Gemini API key (from aistudio.google.com → Get API key). Saved only in this browser.</label>
+  <input id="api-key" type="password" autocomplete="off" placeholder="AIza…">
+  <label for="model">Model</label>
+  <input id="model" type="text" list="models" value="gemini-flash-latest">
+  <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
+  <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
+  <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
+  <div class="share">
+    <h3>Personal link for your sister (or another device)</h3>
+    <p class="hint">Makes a link with your key and your terms inside. Whoever opens it can translate right away, with nothing to paste. Send it only to people you trust; anyone with the link can use your free quota.</p>
+    <div class="row"><button id="make-link" class="sec">Make personal link</button><button id="forget-key" class="sec">Remove key from this device</button></div>
+    <input id="setup-link" type="text" readonly hidden aria-label="Setup link">
   </div>
-  <p class="hint">On a phone, after downloading, share the PDF back to Zalo or Messenger from your Downloads/Files.</p>
-</section>
+  <label for="my-terms">My terms — one per line, <code>Vietnamese = English</code>. These override the built-in list.</label>
+  <textarea id="my-terms" placeholder="Phòng Hành chính - Nhân sự = Administration and Human Resources Division"></textarea>
+</details>
 </main>
 
 <!--LIBS-->
