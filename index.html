@@ -47,6 +47,7 @@ button.big{min-height:56px;font-size:18px;padding:0 26px}
 .paper table{width:100%;border-collapse:collapse;margin:0 0 8px}.paper td,.paper th{vertical-align:top;padding:2px 6px}
 .paper td p:last-child,.paper th p:last-child{margin-bottom:0}
 .paper table.grid td,.paper table.grid th{border:1px solid #444}
+.paper table.layout td:empty{width:45%}
 .paper .page-break{border-top:2px dashed #bbb;margin:14px 0}
 .paper span.q{background:#ffe48a;outline:1px solid #d9a400}
 .hint{font-size:14px;color:var(--mute);margin:6px 0 0}
@@ -304,7 +305,7 @@ const STRUCTURE_RULES = `HTML FORMAT
 - Allowed tags only: h1, h2, h3, p, b, i, u, br, table, tr, td, th, ul, ol, li, span, div.
 - Main document title (e.g. "GIẤY CHỨNG NHẬN KẾT HÔN", "QUYẾT ĐỊNH") as <h1>. Section headings as <h2>/<h3> or <p><b>...</b></p>. Keep bold/italic/underline as in the original.
 - Alignment with class: class="center", class="right" or class="justify". Body paragraphs of letters/decisions use class="justify".
-- Use <table class="layout"><tr><td>...</td><td>...</td></tr></table> ONLY for true side-by-side blocks (agency name on the left and national motto on the right; two independent side-by-side columns like Wife and Husband; recipients list on the left and signature block on the right), keeping left/right order with paragraphs inside cells. Do NOT use a table for ordinary "Label: Value" lines or normal paragraphs — write "Label: Value" as a single <p> (e.g. <p><b>Họ và tên:</b> NGUYỄN VĂN A</p>).
+- Use <table class="layout"><tr><td>...</td><td>...</td></tr></table> ONLY for true side-by-side blocks (agency name on the left and national motto on the right; two independent side-by-side columns like Wife and Husband; recipients list on the left and signature block on the right; or a signature block positioned on the right half of the page with an empty left cell <td></td>), keeping left/right order with paragraphs inside cells. Do NOT use a table for ordinary "Label: Value" lines or normal paragraphs — write "Label: Value" as a single <p> (e.g. <p><b>Họ và tên:</b> NGUYỄN VĂN A</p>).
 - Real bordered tables with visible grid lines go in <table class="grid"> with <thead><tr><th>...</th></tr></thead> and <tbody>. Preserve the exact column and row structure of the original: never split a single field, number, or sentence into extra rows or columns, and never break one continuous multi-page table into separate tables. Use colspan/rowspan only when cells are actually merged. Keep empty rows/columns of a blank form table (one empty row is enough).
 - Page breaks (<div class="page-break"></div>):
   - MUST insert <div class="page-break"></div> between two physical pages whenever the new page starts a distinct side or section of the original: the back side of a certificate/card/form (e.g. "PHẦN GHI CHÚ CÁC THAY ĐỔI SAU NÀY" on page 2 of a Marriage/Birth Certificate, back of CCCD/ID/Land Certificate), a new form, appendix ("Phụ lục"), attachment, separate document, or a new standalone titled section after the previous page ended with a signature/seal block.
@@ -320,6 +321,7 @@ EXACTNESS
 
 SIGNATURES, SEALS, MARKS
 - Never describe the drawing of a signature or seal. In a signature block write, each on its own line: the title line(s) as printed (e.g. "KT. TRƯỞNG PHÒNG" / "PHÓ TRƯỞNG PHÒNG"), then <i>(Đã ký và đóng dấu)</i> if a red seal is stamped on or next to that signature, or <i>(Đã ký)</i> if there is only a signature, then the printed or handwritten name of the signer.
+- Every line of a signature block (place/date line if directly above, title lines, "(Đã ký và đóng dấu)" / "(Đã ký)", signer's name) MUST use class="center" — NEVER class="right". If the signature block sits on the right half of the page with nothing to its left, put those centered <p class="center"> lines inside the right cell of <table class="layout"><tr><td></td><td>...</td></tr></table>; if it sits in the center of the page, write them directly as <p class="center">; if there are side-by-side blocks (e.g. Wife/Husband or recipients/signer), keep class="center" on every signature line.
 - A seal that is NOT part of a signature block (a company seal in a corner, a seal across page edges): leave it out.
 - Leave out: scanner-app watermarks (e.g. "Được quét bằng CamScanner", "Scanned with CamScanner"), small handwritten initials or ticks next to text, page decoration, security patterns, holograms, page numbers.
 
@@ -1251,12 +1253,16 @@ function computeTableWidths(table, info = analyzeTable(table)) {
 
   let pcts;
   if (isLayout && maxCols === 2) {
-    const w0 = Math.max(colLen[0], 10);
-    const w1 = Math.max(colLen[1], 10);
-    let p0 = (w0 / (w0 + w1)) * 100;
-    const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
-    p0 = Math.max(minP, Math.min(100 - minP, p0));
-    pcts = [p0, 100 - p0];
+    if (colLen[0] === 0 && colLen[1] > 0) pcts = [45, 55];
+    else if (colLen[1] === 0 && colLen[0] > 0) pcts = [55, 45];
+    else {
+      const w0 = Math.max(colLen[0], 10);
+      const w1 = Math.max(colLen[1], 10);
+      let p0 = (w0 / (w0 + w1)) * 100;
+      const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
+      p0 = Math.max(minP, Math.min(100 - minP, p0));
+      pcts = [p0, 100 - p0];
+    }
   } else {
     const weights = colLen.map((len, c) => Math.max(4, Math.pow(Math.max(len, colMinWord[c], 3), 0.72)));
     const floors = colMinWord.map(mw => Math.min(100 / maxCols, Math.max(6, Math.min(14, mw * 1.15))));
@@ -1371,6 +1377,14 @@ function takeBreak(n) {
   return true;
 }
 
+function centerNode(n) {
+  if (!n || typeof n !== 'object') return;
+  if (Array.isArray(n.style)) n.style = n.style.map(s => (s === 'right' ? 'center' : s));
+  else if (n.style === 'right') n.style = 'center';
+  if (n.alignment === 'right') n.alignment = 'center';
+  if (Array.isArray(n.text)) for (const ch of n.text) centerNode(ch);
+}
+
 function isHeadingNode(n) {
   if (!n || n.id === '__end__' || n.table || n.unbreakable) return false;
   if (['H1', 'H2', 'H3'].includes(n.nodeName)) return true;
@@ -1391,13 +1405,17 @@ function tunePdfNodes(nodes, fit) {
     if (Array.isArray(n)) { for (const ch of n) fixNode(ch, stripBreak); return; }
     if (stripBreak) takeBreak(n);
     if (n.table?.body) {
+      const isLayout = hasStyle(n, 'layout');
       for (const row of n.table.body) {
         for (const cell of row) {
           if (!cell || typeof cell !== 'object') continue;
           takeBreak(cell);
           const list = Array.isArray(cell.stack) ? cell.stack : [cell];
+          const centerSig = isLayout && /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i.test(nodeText(cell)) &&
+            nodeText(cell).length <= 500 && list.every(ch => nodeText(ch).trim().length <= 120);
           list.forEach((ch, idx) => {
             fixNode(ch, true);
+            if (centerSig) { centerNode(ch); if (!hasStyle(ch, 'center')) ch.alignment = 'center'; }
             if (ch && typeof ch === 'object' && ch.nodeName === 'P') {
               ch.margin = [0, 0, 0, idx === list.length - 1 ? 0 : cellGap];
             } else if (idx === list.length - 1 && ch && typeof ch === 'object' && Array.isArray(ch.margin)) {
@@ -1426,7 +1444,7 @@ function tunePdfNodes(nodes, fit) {
       const align = alignOf(n);
       const pre = [];
       if (!hasStyle(n, 'pdf-pagebreak-before')) {
-        for (let b = 0; b < 2 && out.length; b++) {
+        for (let b = 0; b < 4 && out.length; b++) {
           const prev = out[out.length - 1];
           if (!prev || prev.nodeName !== 'P' || prev.unbreakable || nodeText(prev).trim().length > 120 || alignOf(prev) !== align) break;
           pre.unshift(out.pop());
@@ -1442,9 +1460,11 @@ function tunePdfNodes(nodes, fit) {
       }
       const group = [...pre, n, ...post];
       const totalLen = group.reduce((s, x) => s + nodeText(x).length, 0);
-      if (totalLen <= 400) {
+      if (totalLen <= 500) {
         const brk = takeBreak(group[0]);
-        out.push({ stack: group, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
+        if (align === 'right') for (const x of group) { centerNode(x); if (!hasStyle(x, 'center')) x.alignment = 'center'; }
+        const inner = align === 'right' ? [{ columns: [{ width: '45%', text: '' }, { width: '55%', stack: group }] }] : group;
+        out.push({ stack: inner, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
         i += post.length;
       } else {
         out.push(...pre, n);

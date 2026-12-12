@@ -746,12 +746,16 @@ function computeTableWidths(table, info = analyzeTable(table)) {
 
   let pcts;
   if (isLayout && maxCols === 2) {
-    const w0 = Math.max(colLen[0], 10);
-    const w1 = Math.max(colLen[1], 10);
-    let p0 = (w0 / (w0 + w1)) * 100;
-    const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
-    p0 = Math.max(minP, Math.min(100 - minP, p0));
-    pcts = [p0, 100 - p0];
+    if (colLen[0] === 0 && colLen[1] > 0) pcts = [45, 55];
+    else if (colLen[1] === 0 && colLen[0] > 0) pcts = [55, 45];
+    else {
+      const w0 = Math.max(colLen[0], 10);
+      const w1 = Math.max(colLen[1], 10);
+      let p0 = (w0 / (w0 + w1)) * 100;
+      const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
+      p0 = Math.max(minP, Math.min(100 - minP, p0));
+      pcts = [p0, 100 - p0];
+    }
   } else {
     const weights = colLen.map((len, c) => Math.max(4, Math.pow(Math.max(len, colMinWord[c], 3), 0.72)));
     const floors = colMinWord.map(mw => Math.min(100 / maxCols, Math.max(6, Math.min(14, mw * 1.15))));
@@ -866,6 +870,14 @@ function takeBreak(n) {
   return true;
 }
 
+function centerNode(n) {
+  if (!n || typeof n !== 'object') return;
+  if (Array.isArray(n.style)) n.style = n.style.map(s => (s === 'right' ? 'center' : s));
+  else if (n.style === 'right') n.style = 'center';
+  if (n.alignment === 'right') n.alignment = 'center';
+  if (Array.isArray(n.text)) for (const ch of n.text) centerNode(ch);
+}
+
 function isHeadingNode(n) {
   if (!n || n.id === '__end__' || n.table || n.unbreakable) return false;
   if (['H1', 'H2', 'H3'].includes(n.nodeName)) return true;
@@ -886,13 +898,17 @@ function tunePdfNodes(nodes, fit) {
     if (Array.isArray(n)) { for (const ch of n) fixNode(ch, stripBreak); return; }
     if (stripBreak) takeBreak(n);
     if (n.table?.body) {
+      const isLayout = hasStyle(n, 'layout');
       for (const row of n.table.body) {
         for (const cell of row) {
           if (!cell || typeof cell !== 'object') continue;
           takeBreak(cell);
           const list = Array.isArray(cell.stack) ? cell.stack : [cell];
+          const centerSig = isLayout && /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i.test(nodeText(cell)) &&
+            nodeText(cell).length <= 500 && list.every(ch => nodeText(ch).trim().length <= 120);
           list.forEach((ch, idx) => {
             fixNode(ch, true);
+            if (centerSig) { centerNode(ch); if (!hasStyle(ch, 'center')) ch.alignment = 'center'; }
             if (ch && typeof ch === 'object' && ch.nodeName === 'P') {
               ch.margin = [0, 0, 0, idx === list.length - 1 ? 0 : cellGap];
             } else if (idx === list.length - 1 && ch && typeof ch === 'object' && Array.isArray(ch.margin)) {
@@ -921,7 +937,7 @@ function tunePdfNodes(nodes, fit) {
       const align = alignOf(n);
       const pre = [];
       if (!hasStyle(n, 'pdf-pagebreak-before')) {
-        for (let b = 0; b < 2 && out.length; b++) {
+        for (let b = 0; b < 4 && out.length; b++) {
           const prev = out[out.length - 1];
           if (!prev || prev.nodeName !== 'P' || prev.unbreakable || nodeText(prev).trim().length > 120 || alignOf(prev) !== align) break;
           pre.unshift(out.pop());
@@ -937,9 +953,11 @@ function tunePdfNodes(nodes, fit) {
       }
       const group = [...pre, n, ...post];
       const totalLen = group.reduce((s, x) => s + nodeText(x).length, 0);
-      if (totalLen <= 400) {
+      if (totalLen <= 500) {
         const brk = takeBreak(group[0]);
-        out.push({ stack: group, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
+        if (align === 'right') for (const x of group) { centerNode(x); if (!hasStyle(x, 'center')) x.alignment = 'center'; }
+        const inner = align === 'right' ? [{ columns: [{ width: '45%', text: '' }, { width: '55%', stack: group }] }] : group;
+        out.push({ stack: inner, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
         i += post.length;
       } else {
         out.push(...pre, n);
