@@ -64,13 +64,18 @@ function glossaryText() {
 }
 
 // ---------- loading input files ----------
-let pdfjsLib = null;
+let pdfjsLib = null, pdfjsPromise = null;
 async function getPdfjs() {
   if (pdfjsLib) return pdfjsLib;
-  const url = id => URL.createObjectURL(new Blob([b64ToBytes($(id).textContent.trim())], { type: 'text/javascript' }));
-  pdfjsLib = await import(url('#lib-pdfjs'));
-  pdfjsLib.GlobalWorkerOptions.workerSrc = url('#lib-pdfjs-worker');
-  return pdfjsLib;
+  if (!pdfjsPromise) {
+    pdfjsPromise = (async () => {
+      const url = id => URL.createObjectURL(new Blob([b64ToBytes($(id).textContent.trim())], { type: 'text/javascript' }));
+      const lib = await import(url('#lib-pdfjs'));
+      lib.GlobalWorkerOptions.workerSrc = url('#lib-pdfjs-worker');
+      return (pdfjsLib = lib);
+    })();
+  }
+  return pdfjsPromise;
 }
 
 function canvasToPage(canvas, text = null) {
@@ -636,7 +641,31 @@ function cropBox(pageNo, box, pad = 0, pages = state.pages) {
   return { url: c.toDataURL('image/jpeg', 0.9), fracW: (x1 - x0) / 1000 };
 }
 
-// keep only safe tags (no images); english=true also applies the name/date rules
+const SIG_RE = /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i;
+function normalizeSignatures(doc) {
+  const centerP = p => { p.classList.remove('right', 'justify'); p.classList.add('center'); };
+  for (const tbl of doc.querySelectorAll('table.layout')) {
+    for (const cell of tbl.querySelectorAll('td,th')) {
+      if (SIG_RE.test(cell.textContent)) for (const p of cell.querySelectorAll('p')) centerP(p);
+    }
+  }
+  const isRightP = el => el?.tagName === 'P' && el.classList.contains('right');
+  for (const p of [...doc.body.children]) {
+    if (!p.parentNode || !isRightP(p) || !SIG_RE.test(p.textContent)) continue;
+    const grp = [p];
+    for (let k = 0, prev = p.previousElementSibling; k < 3 && isRightP(prev) && prev.textContent.trim().length <= 120; k++, prev = prev.previousElementSibling) grp.unshift(prev);
+    for (let k = 0, nxt = p.nextElementSibling; k < 2 && isRightP(nxt) && nxt.textContent.trim().length <= 100; k++, nxt = nxt.nextElementSibling) grp.push(nxt);
+    const tbl = doc.createElement('table');
+    tbl.className = 'layout';
+    const tr = tbl.insertRow();
+    tr.insertCell();
+    const td = tr.insertCell();
+    grp[0].before(tbl);
+    for (const el of grp) { centerP(el); td.append(el); }
+  }
+}
+
+// keep only safe tags (no images); english=true also applies the name/date/signature rules
 function sanitize(html, english) {
   const doc = parse(html);
   const walk = el => {
@@ -656,6 +685,7 @@ function sanitize(html, english) {
   if (english) {
     const tw = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     for (let n; (n = tw.nextNode());) n.nodeValue = cleanText(n.nodeValue);
+    normalizeSignatures(doc);
   }
   return doc.body.innerHTML;
 }
@@ -744,18 +774,26 @@ function computeTableWidths(table, info = analyzeTable(table)) {
     }
   }
 
+  const allCentered = cell => {
+    const ps = [...cell.querySelectorAll('p')];
+    return !cell.textContent.trim() || (ps.length > 0 && ps.every(p => p.classList.contains('center')));
+  };
+  const isSigLayout = isLayout && (maxCols === 2 || maxCols === 3) && (
+    SIG_RE.test(table.textContent) ||
+    (maxCols === 2 && (!colLen[0] || !colLen[1])) ||
+    (!/socialist republic of vietnam/i.test(table.textContent) && rows.every(r => [...r.cells].every(allCentered)))
+  );
+
   let pcts;
-  if (isLayout && maxCols === 2) {
-    if (colLen[0] === 0 && colLen[1] > 0) pcts = [45, 55];
-    else if (colLen[1] === 0 && colLen[0] > 0) pcts = [55, 45];
-    else {
-      const w0 = Math.max(colLen[0], 10);
-      const w1 = Math.max(colLen[1], 10);
-      let p0 = (w0 / (w0 + w1)) * 100;
-      const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
-      p0 = Math.max(minP, Math.min(100 - minP, p0));
-      pcts = [p0, 100 - p0];
-    }
+  if (isSigLayout) {
+    pcts = Array(maxCols).fill(100 / maxCols);
+  } else if (isLayout && maxCols === 2) {
+    const w0 = Math.max(colLen[0], 10);
+    const w1 = Math.max(colLen[1], 10);
+    let p0 = (w0 / (w0 + w1)) * 100;
+    const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
+    p0 = Math.max(minP, Math.min(100 - minP, p0));
+    pcts = [p0, 100 - p0];
   } else {
     const weights = colLen.map((len, c) => Math.max(4, Math.pow(Math.max(len, colMinWord[c], 3), 0.72)));
     const floors = colMinWord.map(mw => Math.min(100 / maxCols, Math.max(6, Math.min(14, mw * 1.15))));
@@ -801,6 +839,7 @@ function htmlForPdf(html = $('#preview').innerHTML) {
     if (p && !p.textContent.trim() && !p.querySelector('table,ul,ol')) p.remove();
   }
   for (const s of doc.querySelectorAll('span')) s.replaceWith(...s.childNodes);
+  normalizeSignatures(doc);
   for (const t of doc.querySelectorAll('table')) {
     const info = analyzeTable(t);
     if (!info.maxCols) { t.remove(); continue; }
@@ -870,14 +909,6 @@ function takeBreak(n) {
   return true;
 }
 
-function centerNode(n) {
-  if (!n || typeof n !== 'object') return;
-  if (Array.isArray(n.style)) n.style = n.style.map(s => (s === 'right' ? 'center' : s));
-  else if (n.style === 'right') n.style = 'center';
-  if (n.alignment === 'right') n.alignment = 'center';
-  if (Array.isArray(n.text)) for (const ch of n.text) centerNode(ch);
-}
-
 function isHeadingNode(n) {
   if (!n || n.id === '__end__' || n.table || n.unbreakable) return false;
   if (['H1', 'H2', 'H3'].includes(n.nodeName)) return true;
@@ -893,24 +924,24 @@ function isHeadingNode(n) {
 
 function tunePdfNodes(nodes, fit) {
   const cellGap = Math.max(1, +(fit.pGap * 0.45).toFixed(1));
+  const sigGap = Math.round(fit.pGap * 1.8);
   const fixNode = (n, stripBreak = false) => {
     if (!n || typeof n !== 'object') return;
     if (Array.isArray(n)) { for (const ch of n) fixNode(ch, stripBreak); return; }
     if (stripBreak) takeBreak(n);
     if (n.table?.body) {
-      const isLayout = hasStyle(n, 'layout');
       for (const row of n.table.body) {
         for (const cell of row) {
           if (!cell || typeof cell !== 'object') continue;
           takeBreak(cell);
           const list = Array.isArray(cell.stack) ? cell.stack : [cell];
-          const centerSig = isLayout && /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i.test(nodeText(cell)) &&
-            nodeText(cell).length <= 500 && list.every(ch => nodeText(ch).trim().length <= 120);
           list.forEach((ch, idx) => {
             fixNode(ch, true);
-            if (centerSig) { centerNode(ch); if (!hasStyle(ch, 'center')) ch.alignment = 'center'; }
             if (ch && typeof ch === 'object' && ch.nodeName === 'P') {
-              ch.margin = [0, 0, 0, idx === list.length - 1 ? 0 : cellGap];
+              const isSig = /^\s*\(\s*signed(?:\s+and\s+sealed)?\s*\)\s*$/i.test(nodeText(ch));
+              ch.margin = isSig
+                ? [0, idx === 0 ? 0 : sigGap, 0, idx === list.length - 1 ? 0 : sigGap]
+                : [0, 0, 0, idx === list.length - 1 ? 0 : cellGap];
             } else if (idx === list.length - 1 && ch && typeof ch === 'object' && Array.isArray(ch.margin)) {
               ch.margin = [ch.margin[0] || 0, ch.margin[1] || 0, ch.margin[2] || 0, 0];
             }
@@ -933,11 +964,11 @@ function tunePdfNodes(nodes, fit) {
       out.push({ stack: [n], unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
       continue;
     }
-    if (!n.table && n.nodeName === 'P' && /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i.test(nodeText(n))) {
+    if (!n.table && n.nodeName === 'P' && SIG_RE.test(nodeText(n))) {
       const align = alignOf(n);
       const pre = [];
       if (!hasStyle(n, 'pdf-pagebreak-before')) {
-        for (let b = 0; b < 4 && out.length; b++) {
+        for (let b = 0; b < 2 && out.length; b++) {
           const prev = out[out.length - 1];
           if (!prev || prev.nodeName !== 'P' || prev.unbreakable || nodeText(prev).trim().length > 120 || alignOf(prev) !== align) break;
           pre.unshift(out.pop());
@@ -953,11 +984,9 @@ function tunePdfNodes(nodes, fit) {
       }
       const group = [...pre, n, ...post];
       const totalLen = group.reduce((s, x) => s + nodeText(x).length, 0);
-      if (totalLen <= 500) {
+      if (totalLen <= 400) {
         const brk = takeBreak(group[0]);
-        if (align === 'right') for (const x of group) { centerNode(x); if (!hasStyle(x, 'center')) x.alignment = 'center'; }
-        const inner = align === 'right' ? [{ columns: [{ width: '45%', text: '' }, { width: '55%', stack: group }] }] : group;
-        out.push({ stack: inner, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
+        out.push({ stack: group, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
         i += post.length;
       } else {
         out.push(...pre, n);
@@ -1235,7 +1264,7 @@ async function onMakePdf() {
 }
 
 // ---------- Multi-file batch queue ----------
-const batch = { items: [], running: false, stopRequested: false, inspectId: null, nextId: 1 };
+const batch = { items: [], running: false, active: 0, fatalError: '', stopRequested: false, inspectId: null, nextId: 1 };
 
 function updateBatchCardProgress(job) {
   const el = $(`#batch-item-${job.id} .b-progress`);
@@ -1254,11 +1283,12 @@ function renderBatch() {
   const doneCount = batch.items.filter(j => j.status === 'done').length;
   const warnCount = batch.items.filter(j => j.status === 'done' && j.hasWarnings).length;
   const errCount = batch.items.filter(j => j.status === 'error').length;
-  const waitCount = batch.items.filter(j => j.status === 'queued' || j.status === 'stopped').length;
+  const queuedCount = batch.items.filter(j => j.status === 'queued').length;
+  const waitCount = queuedCount + batch.items.filter(j => j.status === 'stopped').length;
 
   $('#batch-title').textContent = `Files (${doneCount} of ${total} completed)`;
   const parts = [];
-  if (batch.running) parts.push('Translating in order — each file appears below as soon as it is ready.');
+  if (batch.running) parts.push('Translating all files at once — each file appears below as soon as it is ready.');
   else if (doneCount === total && total > 0) parts.push('All files are ready.');
   if (warnCount) parts.push(`${warnCount} with warnings`);
   if (errCount) parts.push(`${errCount} failed`);
@@ -1266,7 +1296,7 @@ function renderBatch() {
   $('#batch-summary').textContent = parts.join(' · ');
 
   const stopBtn = $('#batch-stop');
-  stopBtn.hidden = !batch.running;
+  stopBtn.hidden = !batch.running || !queuedCount;
   stopBtn.disabled = batch.stopRequested;
   stopBtn.textContent = batch.stopRequested ? 'Stopping…' : 'Stop remaining';
   $('#batch-resume').hidden = batch.running || !waitCount;
@@ -1435,24 +1465,31 @@ async function processBatchJob(job) {
 }
 
 async function runBatchQueue() {
-  if (batch.running) return;
   if (!hasAnyKey()) {
     openSettings();
     status('Add a Gemini or OpenRouter API key first (Settings, at the bottom of the page).', 'err');
     renderBatch();
     return;
   }
+  const toStart = batch.items.filter(j => j.status === 'queued');
+  if (!toStart.length) return;
+  if (!batch.active) batch.fatalError = '';
+  for (const job of toStart) job.status = 'working';
+  batch.active += toStart.length;
   batch.running = true;
   batch.stopRequested = false;
   setPhase('working');
   renderBatch();
 
-  let stoppedByFatal = '';
-  while (!batch.stopRequested) {
-    const job = batch.items.find(j => j.status === 'queued');
-    if (!job) break;
-    const idx = batch.items.indexOf(job) + 1;
-    status(`Translating file ${idx} of ${batch.items.length}: ${job.displayName}…`);
+  const updateBatchStatus = () => {
+    const w = batch.items.filter(j => j.status === 'working').length;
+    const d = batch.items.filter(j => j.status === 'done').length;
+    if (w) status(`Translating ${w} file${w > 1 ? 's' : ''} at once (${d} of ${batch.items.length} done)…`);
+  };
+  updateBatchStatus();
+  try { await getCombinedChain({ needGemini: !!providerKey('gemini'), needOr: !!providerKey('openrouter') }); } catch {}
+
+  await Promise.all(toStart.map(async job => {
     try {
       await processBatchJob(job);
     } catch (e) {
@@ -1461,13 +1498,17 @@ async function runBatchQueue() {
       job.progress = '';
       console.error(e);
       renderBatch();
-      if (e.stopBatch) { stoppedByFatal = e.message; break; }
+      if (e.stopBatch) batch.fatalError = e.message;
+    } finally {
+      batch.active--;
+      updateBatchStatus();
     }
-  }
-  if (batch.stopRequested) {
-    for (const j of batch.items) if (j.status === 'queued') j.status = 'stopped';
-  }
+  }));
+
+  if (batch.active > 0) return;
   batch.running = false;
+  const stoppedByFatal = batch.fatalError;
+  batch.fatalError = '';
 
   const doneCount = batch.items.filter(j => j.status === 'done').length;
   const errCount = batch.items.filter(j => j.status === 'error').length;

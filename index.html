@@ -44,10 +44,9 @@ button.big{min-height:56px;font-size:18px;padding:0 26px}
 .paper{background:#fff;color:#111;border-radius:6px;padding:28px 26px;font:15px/1.45 "Times New Roman",Tinos,"Liberation Serif",serif;box-shadow:0 1px 4px #0003;overflow-x:auto}
 .paper h1{font-size:19px;text-align:center}.paper h2{font-size:16px;text-align:center}.paper h3{font-size:15px}
 .paper p{margin:0 0 6px}.paper .center{text-align:center}.paper .right{text-align:right}.paper .justify{text-align:justify}
-.paper table{width:100%;border-collapse:collapse;margin:0 0 8px}.paper td,.paper th{vertical-align:top;padding:2px 6px}
+.paper table{width:100%;border-collapse:collapse;margin:0 0 8px}.paper table.layout{table-layout:fixed}.paper td,.paper th{vertical-align:top;padding:2px 6px}
 .paper td p:last-child,.paper th p:last-child{margin-bottom:0}
 .paper table.grid td,.paper table.grid th{border:1px solid #444}
-.paper table.layout td:empty{width:45%}
 .paper .page-break{border-top:2px dashed #bbb;margin:14px 0}
 .paper span.q{background:#ffe48a;outline:1px solid #d9a400}
 .hint{font-size:14px;color:var(--mute);margin:6px 0 0}
@@ -305,7 +304,7 @@ const STRUCTURE_RULES = `HTML FORMAT
 - Allowed tags only: h1, h2, h3, p, b, i, u, br, table, tr, td, th, ul, ol, li, span, div.
 - Main document title (e.g. "GIẤY CHỨNG NHẬN KẾT HÔN", "QUYẾT ĐỊNH") as <h1>. Section headings as <h2>/<h3> or <p><b>...</b></p>. Keep bold/italic/underline as in the original.
 - Alignment with class: class="center", class="right" or class="justify". Body paragraphs of letters/decisions use class="justify".
-- Use <table class="layout"><tr><td>...</td><td>...</td></tr></table> ONLY for true side-by-side blocks (agency name on the left and national motto on the right; two independent side-by-side columns like Wife and Husband; recipients list on the left and signature block on the right; or a signature block positioned on the right half of the page with an empty left cell <td></td>), keeping left/right order with paragraphs inside cells. Do NOT use a table for ordinary "Label: Value" lines or normal paragraphs — write "Label: Value" as a single <p> (e.g. <p><b>Họ và tên:</b> NGUYỄN VĂN A</p>).
+- Use <table class="layout"><tr><td>...</td>...</tr></table> ONLY for true side-by-side blocks (agency name on the left and national motto on the right; two independent side-by-side columns like Wife and Husband; signature blocks — 1, 2, or 3 columns, including recipients list on the left and signature block on the right), keeping left/right order with paragraphs inside cells. Do NOT use a table for ordinary "Label: Value" lines or normal paragraphs — write "Label: Value" as a single <p> (e.g. <p><b>Họ và tên:</b> NGUYỄN VĂN A</p>).
 - Real bordered tables with visible grid lines go in <table class="grid"> with <thead><tr><th>...</th></tr></thead> and <tbody>. Preserve the exact column and row structure of the original: never split a single field, number, or sentence into extra rows or columns, and never break one continuous multi-page table into separate tables. Use colspan/rowspan only when cells are actually merged. Keep empty rows/columns of a blank form table (one empty row is enough).
 - Page breaks (<div class="page-break"></div>):
   - MUST insert <div class="page-break"></div> between two physical pages whenever the new page starts a distinct side or section of the original: the back side of a certificate/card/form (e.g. "PHẦN GHI CHÚ CÁC THAY ĐỔI SAU NÀY" on page 2 of a Marriage/Birth Certificate, back of CCCD/ID/Land Certificate), a new form, appendix ("Phụ lục"), attachment, separate document, or a new standalone titled section after the previous page ended with a signature/seal block.
@@ -321,7 +320,10 @@ EXACTNESS
 
 SIGNATURES, SEALS, MARKS
 - Never describe the drawing of a signature or seal. In a signature block write, each on its own line: the title line(s) as printed (e.g. "KT. TRƯỞNG PHÒNG" / "PHÓ TRƯỞNG PHÒNG"), then <i>(Đã ký và đóng dấu)</i> if a red seal is stamped on or next to that signature, or <i>(Đã ký)</i> if there is only a signature, then the printed or handwritten name of the signer.
-- Every line of a signature block (place/date line if directly above, title lines, "(Đã ký và đóng dấu)" / "(Đã ký)", signer's name) MUST use class="center" — NEVER class="right". If the signature block sits on the right half of the page with nothing to its left, put those centered <p class="center"> lines inside the right cell of <table class="layout"><tr><td></td><td>...</td></tr></table>; if it sits in the center of the page, write them directly as <p class="center">; if there are side-by-side blocks (e.g. Wife/Husband or recipients/signer), keep class="center" on every signature line.
+- Signature alignment: ALWAYS place signature blocks in a <table class="layout"> with <p class="center"> on EVERY line of each signature (never use class="right" for a signature block):
+  - 1 signature on the right (no left block): 2 columns with an empty left <td></td> and the centered signature in the right <td> (if a recipients list sits on the left, put it in the left <td> and the centered signature in the right <td>).
+  - 1 signature on the left: 2 columns with the centered signature in the left <td> and an empty right <td></td>.
+  - 2 or 3 signatures side by side (e.g. Seller / Buyer, Wife / Husband, or Prepared by / Chief Accountant / Director): 2 or 3 <td> columns in one row, each signature centered with <p class="center"> in its own <td>.
 - A seal that is NOT part of a signature block (a company seal in a corner, a seal across page edges): leave it out.
 - Leave out: scanner-app watermarks (e.g. "Được quét bằng CamScanner", "Scanned with CamScanner"), small handwritten initials or ticks next to text, page decoration, security patterns, holograms, page numbers.
 
@@ -571,13 +573,18 @@ function glossaryText() {
 }
 
 // ---------- loading input files ----------
-let pdfjsLib = null;
+let pdfjsLib = null, pdfjsPromise = null;
 async function getPdfjs() {
   if (pdfjsLib) return pdfjsLib;
-  const url = id => URL.createObjectURL(new Blob([b64ToBytes($(id).textContent.trim())], { type: 'text/javascript' }));
-  pdfjsLib = await import(url('#lib-pdfjs'));
-  pdfjsLib.GlobalWorkerOptions.workerSrc = url('#lib-pdfjs-worker');
-  return pdfjsLib;
+  if (!pdfjsPromise) {
+    pdfjsPromise = (async () => {
+      const url = id => URL.createObjectURL(new Blob([b64ToBytes($(id).textContent.trim())], { type: 'text/javascript' }));
+      const lib = await import(url('#lib-pdfjs'));
+      lib.GlobalWorkerOptions.workerSrc = url('#lib-pdfjs-worker');
+      return (pdfjsLib = lib);
+    })();
+  }
+  return pdfjsPromise;
 }
 
 function canvasToPage(canvas, text = null) {
@@ -1143,7 +1150,31 @@ function cropBox(pageNo, box, pad = 0, pages = state.pages) {
   return { url: c.toDataURL('image/jpeg', 0.9), fracW: (x1 - x0) / 1000 };
 }
 
-// keep only safe tags (no images); english=true also applies the name/date rules
+const SIG_RE = /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i;
+function normalizeSignatures(doc) {
+  const centerP = p => { p.classList.remove('right', 'justify'); p.classList.add('center'); };
+  for (const tbl of doc.querySelectorAll('table.layout')) {
+    for (const cell of tbl.querySelectorAll('td,th')) {
+      if (SIG_RE.test(cell.textContent)) for (const p of cell.querySelectorAll('p')) centerP(p);
+    }
+  }
+  const isRightP = el => el?.tagName === 'P' && el.classList.contains('right');
+  for (const p of [...doc.body.children]) {
+    if (!p.parentNode || !isRightP(p) || !SIG_RE.test(p.textContent)) continue;
+    const grp = [p];
+    for (let k = 0, prev = p.previousElementSibling; k < 3 && isRightP(prev) && prev.textContent.trim().length <= 120; k++, prev = prev.previousElementSibling) grp.unshift(prev);
+    for (let k = 0, nxt = p.nextElementSibling; k < 2 && isRightP(nxt) && nxt.textContent.trim().length <= 100; k++, nxt = nxt.nextElementSibling) grp.push(nxt);
+    const tbl = doc.createElement('table');
+    tbl.className = 'layout';
+    const tr = tbl.insertRow();
+    tr.insertCell();
+    const td = tr.insertCell();
+    grp[0].before(tbl);
+    for (const el of grp) { centerP(el); td.append(el); }
+  }
+}
+
+// keep only safe tags (no images); english=true also applies the name/date/signature rules
 function sanitize(html, english) {
   const doc = parse(html);
   const walk = el => {
@@ -1163,6 +1194,7 @@ function sanitize(html, english) {
   if (english) {
     const tw = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     for (let n; (n = tw.nextNode());) n.nodeValue = cleanText(n.nodeValue);
+    normalizeSignatures(doc);
   }
   return doc.body.innerHTML;
 }
@@ -1251,18 +1283,26 @@ function computeTableWidths(table, info = analyzeTable(table)) {
     }
   }
 
+  const allCentered = cell => {
+    const ps = [...cell.querySelectorAll('p')];
+    return !cell.textContent.trim() || (ps.length > 0 && ps.every(p => p.classList.contains('center')));
+  };
+  const isSigLayout = isLayout && (maxCols === 2 || maxCols === 3) && (
+    SIG_RE.test(table.textContent) ||
+    (maxCols === 2 && (!colLen[0] || !colLen[1])) ||
+    (!/socialist republic of vietnam/i.test(table.textContent) && rows.every(r => [...r.cells].every(allCentered)))
+  );
+
   let pcts;
-  if (isLayout && maxCols === 2) {
-    if (colLen[0] === 0 && colLen[1] > 0) pcts = [45, 55];
-    else if (colLen[1] === 0 && colLen[0] > 0) pcts = [55, 45];
-    else {
-      const w0 = Math.max(colLen[0], 10);
-      const w1 = Math.max(colLen[1], 10);
-      let p0 = (w0 / (w0 + w1)) * 100;
-      const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
-      p0 = Math.max(minP, Math.min(100 - minP, p0));
-      pcts = [p0, 100 - p0];
-    }
+  if (isSigLayout) {
+    pcts = Array(maxCols).fill(100 / maxCols);
+  } else if (isLayout && maxCols === 2) {
+    const w0 = Math.max(colLen[0], 10);
+    const w1 = Math.max(colLen[1], 10);
+    let p0 = (w0 / (w0 + w1)) * 100;
+    const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
+    p0 = Math.max(minP, Math.min(100 - minP, p0));
+    pcts = [p0, 100 - p0];
   } else {
     const weights = colLen.map((len, c) => Math.max(4, Math.pow(Math.max(len, colMinWord[c], 3), 0.72)));
     const floors = colMinWord.map(mw => Math.min(100 / maxCols, Math.max(6, Math.min(14, mw * 1.15))));
@@ -1308,6 +1348,7 @@ function htmlForPdf(html = $('#preview').innerHTML) {
     if (p && !p.textContent.trim() && !p.querySelector('table,ul,ol')) p.remove();
   }
   for (const s of doc.querySelectorAll('span')) s.replaceWith(...s.childNodes);
+  normalizeSignatures(doc);
   for (const t of doc.querySelectorAll('table')) {
     const info = analyzeTable(t);
     if (!info.maxCols) { t.remove(); continue; }
@@ -1377,14 +1418,6 @@ function takeBreak(n) {
   return true;
 }
 
-function centerNode(n) {
-  if (!n || typeof n !== 'object') return;
-  if (Array.isArray(n.style)) n.style = n.style.map(s => (s === 'right' ? 'center' : s));
-  else if (n.style === 'right') n.style = 'center';
-  if (n.alignment === 'right') n.alignment = 'center';
-  if (Array.isArray(n.text)) for (const ch of n.text) centerNode(ch);
-}
-
 function isHeadingNode(n) {
   if (!n || n.id === '__end__' || n.table || n.unbreakable) return false;
   if (['H1', 'H2', 'H3'].includes(n.nodeName)) return true;
@@ -1400,24 +1433,24 @@ function isHeadingNode(n) {
 
 function tunePdfNodes(nodes, fit) {
   const cellGap = Math.max(1, +(fit.pGap * 0.45).toFixed(1));
+  const sigGap = Math.round(fit.pGap * 1.8);
   const fixNode = (n, stripBreak = false) => {
     if (!n || typeof n !== 'object') return;
     if (Array.isArray(n)) { for (const ch of n) fixNode(ch, stripBreak); return; }
     if (stripBreak) takeBreak(n);
     if (n.table?.body) {
-      const isLayout = hasStyle(n, 'layout');
       for (const row of n.table.body) {
         for (const cell of row) {
           if (!cell || typeof cell !== 'object') continue;
           takeBreak(cell);
           const list = Array.isArray(cell.stack) ? cell.stack : [cell];
-          const centerSig = isLayout && /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i.test(nodeText(cell)) &&
-            nodeText(cell).length <= 500 && list.every(ch => nodeText(ch).trim().length <= 120);
           list.forEach((ch, idx) => {
             fixNode(ch, true);
-            if (centerSig) { centerNode(ch); if (!hasStyle(ch, 'center')) ch.alignment = 'center'; }
             if (ch && typeof ch === 'object' && ch.nodeName === 'P') {
-              ch.margin = [0, 0, 0, idx === list.length - 1 ? 0 : cellGap];
+              const isSig = /^\s*\(\s*signed(?:\s+and\s+sealed)?\s*\)\s*$/i.test(nodeText(ch));
+              ch.margin = isSig
+                ? [0, idx === 0 ? 0 : sigGap, 0, idx === list.length - 1 ? 0 : sigGap]
+                : [0, 0, 0, idx === list.length - 1 ? 0 : cellGap];
             } else if (idx === list.length - 1 && ch && typeof ch === 'object' && Array.isArray(ch.margin)) {
               ch.margin = [ch.margin[0] || 0, ch.margin[1] || 0, ch.margin[2] || 0, 0];
             }
@@ -1440,11 +1473,11 @@ function tunePdfNodes(nodes, fit) {
       out.push({ stack: [n], unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
       continue;
     }
-    if (!n.table && n.nodeName === 'P' && /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i.test(nodeText(n))) {
+    if (!n.table && n.nodeName === 'P' && SIG_RE.test(nodeText(n))) {
       const align = alignOf(n);
       const pre = [];
       if (!hasStyle(n, 'pdf-pagebreak-before')) {
-        for (let b = 0; b < 4 && out.length; b++) {
+        for (let b = 0; b < 2 && out.length; b++) {
           const prev = out[out.length - 1];
           if (!prev || prev.nodeName !== 'P' || prev.unbreakable || nodeText(prev).trim().length > 120 || alignOf(prev) !== align) break;
           pre.unshift(out.pop());
@@ -1460,11 +1493,9 @@ function tunePdfNodes(nodes, fit) {
       }
       const group = [...pre, n, ...post];
       const totalLen = group.reduce((s, x) => s + nodeText(x).length, 0);
-      if (totalLen <= 500) {
+      if (totalLen <= 400) {
         const brk = takeBreak(group[0]);
-        if (align === 'right') for (const x of group) { centerNode(x); if (!hasStyle(x, 'center')) x.alignment = 'center'; }
-        const inner = align === 'right' ? [{ columns: [{ width: '45%', text: '' }, { width: '55%', stack: group }] }] : group;
-        out.push({ stack: inner, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
+        out.push({ stack: group, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
         i += post.length;
       } else {
         out.push(...pre, n);
@@ -1742,7 +1773,7 @@ async function onMakePdf() {
 }
 
 // ---------- Multi-file batch queue ----------
-const batch = { items: [], running: false, stopRequested: false, inspectId: null, nextId: 1 };
+const batch = { items: [], running: false, active: 0, fatalError: '', stopRequested: false, inspectId: null, nextId: 1 };
 
 function updateBatchCardProgress(job) {
   const el = $(`#batch-item-${job.id} .b-progress`);
@@ -1761,11 +1792,12 @@ function renderBatch() {
   const doneCount = batch.items.filter(j => j.status === 'done').length;
   const warnCount = batch.items.filter(j => j.status === 'done' && j.hasWarnings).length;
   const errCount = batch.items.filter(j => j.status === 'error').length;
-  const waitCount = batch.items.filter(j => j.status === 'queued' || j.status === 'stopped').length;
+  const queuedCount = batch.items.filter(j => j.status === 'queued').length;
+  const waitCount = queuedCount + batch.items.filter(j => j.status === 'stopped').length;
 
   $('#batch-title').textContent = `Files (${doneCount} of ${total} completed)`;
   const parts = [];
-  if (batch.running) parts.push('Translating in order — each file appears below as soon as it is ready.');
+  if (batch.running) parts.push('Translating all files at once — each file appears below as soon as it is ready.');
   else if (doneCount === total && total > 0) parts.push('All files are ready.');
   if (warnCount) parts.push(`${warnCount} with warnings`);
   if (errCount) parts.push(`${errCount} failed`);
@@ -1773,7 +1805,7 @@ function renderBatch() {
   $('#batch-summary').textContent = parts.join(' · ');
 
   const stopBtn = $('#batch-stop');
-  stopBtn.hidden = !batch.running;
+  stopBtn.hidden = !batch.running || !queuedCount;
   stopBtn.disabled = batch.stopRequested;
   stopBtn.textContent = batch.stopRequested ? 'Stopping…' : 'Stop remaining';
   $('#batch-resume').hidden = batch.running || !waitCount;
@@ -1942,24 +1974,31 @@ async function processBatchJob(job) {
 }
 
 async function runBatchQueue() {
-  if (batch.running) return;
   if (!hasAnyKey()) {
     openSettings();
     status('Add a Gemini or OpenRouter API key first (Settings, at the bottom of the page).', 'err');
     renderBatch();
     return;
   }
+  const toStart = batch.items.filter(j => j.status === 'queued');
+  if (!toStart.length) return;
+  if (!batch.active) batch.fatalError = '';
+  for (const job of toStart) job.status = 'working';
+  batch.active += toStart.length;
   batch.running = true;
   batch.stopRequested = false;
   setPhase('working');
   renderBatch();
 
-  let stoppedByFatal = '';
-  while (!batch.stopRequested) {
-    const job = batch.items.find(j => j.status === 'queued');
-    if (!job) break;
-    const idx = batch.items.indexOf(job) + 1;
-    status(`Translating file ${idx} of ${batch.items.length}: ${job.displayName}…`);
+  const updateBatchStatus = () => {
+    const w = batch.items.filter(j => j.status === 'working').length;
+    const d = batch.items.filter(j => j.status === 'done').length;
+    if (w) status(`Translating ${w} file${w > 1 ? 's' : ''} at once (${d} of ${batch.items.length} done)…`);
+  };
+  updateBatchStatus();
+  try { await getCombinedChain({ needGemini: !!providerKey('gemini'), needOr: !!providerKey('openrouter') }); } catch {}
+
+  await Promise.all(toStart.map(async job => {
     try {
       await processBatchJob(job);
     } catch (e) {
@@ -1968,13 +2007,17 @@ async function runBatchQueue() {
       job.progress = '';
       console.error(e);
       renderBatch();
-      if (e.stopBatch) { stoppedByFatal = e.message; break; }
+      if (e.stopBatch) batch.fatalError = e.message;
+    } finally {
+      batch.active--;
+      updateBatchStatus();
     }
-  }
-  if (batch.stopRequested) {
-    for (const j of batch.items) if (j.status === 'queued') j.status = 'stopped';
-  }
+  }));
+
+  if (batch.active > 0) return;
   batch.running = false;
+  const stoppedByFatal = batch.fatalError;
+  batch.fatalError = '';
 
   const doneCount = batch.items.filter(j => j.status === 'done').length;
   const errCount = batch.items.filter(j => j.status === 'error').length;
