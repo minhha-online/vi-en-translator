@@ -47,6 +47,7 @@ button:disabled{opacity:.45;cursor:default}
 .check{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:15px;color:var(--ink)}.check input{width:22px;height:22px;flex:none;margin-top:1px}
 .notes ul{margin:6px 0 12px;padding-left:20px}.notes li{margin:0 0 6px}.notes .ctx{display:block;color:var(--mute);font-size:14px}
 .notes h3{font-size:15px;margin:10px 0 2px}
+.share{border-top:1px solid var(--line);margin-top:14px;padding-top:6px}.share h3{font-size:15px;margin:8px 0 2px}#setup-link{margin-top:10px;font-size:14px}
 details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 </style>
 </head>
@@ -66,6 +67,12 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
   <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
   <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
   <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
+  <div class="share">
+    <h3>Set up your sister's phone (or another device)</h3>
+    <p class="hint">Makes a link that saves your key and your terms on the other device in one tap. Send it only to people you trust, then delete the message.</p>
+    <div class="row"><button id="make-link" class="sec">Make setup link</button><button id="forget-key" class="sec">Remove key from this device</button></div>
+    <input id="setup-link" type="text" readonly hidden aria-label="Setup link">
+  </div>
   <label for="my-terms">My terms — one per line, <code>Vietnamese = English</code>. These override the built-in list.</label>
   <textarea id="my-terms" placeholder="Phòng Hành chính - Nhân sự = Administration and Human Resources Division"></textarea>
 </details>
@@ -995,6 +1002,32 @@ $('#api-key').addEventListener('change', e => store.set('apiKey', e.target.value
 $('#model').addEventListener('change', e => store.set('model', e.target.value.trim() || 'gemini-flash-latest'));
 $('#my-terms').addEventListener('change', e => store.set('myTerms', e.target.value));
 $('#double-check').addEventListener('change', e => store.set('doubleCheck', e.target.checked ? '1' : '0'));
+
+// one-tap setup link: #setup=<key and terms>. The part after # never leaves the phone (GitHub does not receive it).
+const b64url = str => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = b => new TextDecoder().decode(b64ToBytes(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)));
+{
+  const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+)$/);
+  if (m) {
+    history.replaceState(null, '', location.pathname + location.search);   // remove the key from the address bar and history entry
+    try {
+      const cfg = JSON.parse(unb64url(m[1]));
+      if (cfg.k) { store.set('apiKey', cfg.k); $('#api-key').value = cfg.k; }
+      if (cfg.t) { store.set('myTerms', cfg.t); $('#my-terms').value = cfg.t; }
+      status('This device is set up. You can start translating — no need to paste anything.', 'ok');
+    } catch { status('This setup link is damaged. Ask for a new one.', 'err'); }
+  }
+}
+$('#make-link').addEventListener('click', async () => {
+  const k = $('#api-key').value.trim();
+  if (!k) { status('Paste your Gemini key first, then make the link.', 'err'); return; }
+  const url = location.origin + location.pathname + '#setup=' + b64url(JSON.stringify({ k, t: $('#my-terms').value.trim() || undefined }));
+  const box = $('#setup-link'); box.value = url; box.hidden = false; box.select();
+  if (navigator.share) { try { await navigator.share({ title: 'Translator setup', text: 'Tap to set up the translator:', url }); return; } catch {} }
+  try { await navigator.clipboard.writeText(url); status('Setup link copied. Paste it in Zalo or Messenger to your sister.', 'ok'); }
+  catch { status('Copy the link in the box below and send it.', 'warn'); }
+});
+$('#forget-key').addEventListener('click', () => { store.set('apiKey', ''); $('#api-key').value = ''; status('The key was removed from this device.', 'ok'); });
 if (!store.get('apiKey', '')) $('#settings').open = true;
 
 $('#file').addEventListener('change', async e => {

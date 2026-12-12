@@ -47,6 +47,7 @@ button:disabled{opacity:.45;cursor:default}
 .check{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:15px;color:var(--ink)}.check input{width:22px;height:22px;flex:none;margin-top:1px}
 .notes ul{margin:6px 0 12px;padding-left:20px}.notes li{margin:0 0 6px}.notes .ctx{display:block;color:var(--mute);font-size:14px}
 .notes h3{font-size:15px;margin:10px 0 2px}
+.share{border-top:1px solid var(--line);margin-top:14px;padding-top:6px}.share h3{font-size:15px;margin:8px 0 2px}#setup-link{margin-top:10px;font-size:14px}
 details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 </style>
 </head>
@@ -66,6 +67,12 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
   <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
   <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
   <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
+  <div class="share">
+    <h3>Set up your sister's phone (or another device)</h3>
+    <p class="hint">Makes a link that saves your key and your terms on the other device in one tap. Send it only to people you trust, then delete the message.</p>
+    <div class="row"><button id="make-link" class="sec">Make setup link</button><button id="forget-key" class="sec">Remove key from this device</button></div>
+    <input id="setup-link" type="text" readonly hidden aria-label="Setup link">
+  </div>
   <label for="my-terms">My terms — one per line, <code>Vietnamese = English</code>. These override the built-in list.</label>
   <textarea id="my-terms" placeholder="Phòng Hành chính - Nhân sự = Administration and Human Resources Division"></textarea>
 </details>

@@ -14,6 +14,17 @@ A free web page that turns a Vietnamese document into **one A4 PDF: the English 
 4. If part of a scan is hard to read, the page shows you that piece of the image: correct the Vietnamese text and tap **Continue**.
 5. Download the PDF and send it back through Zalo or Messenger.
 
+## Setting up another phone (one tap)
+
+Settings → **Make setup link**, then send the link (e.g. on Zalo). Opening it saves the key and your terms on that device and removes them from the address bar. The part of the link after `#` is never sent to GitHub. Treat the link like a password and delete the message afterwards. **Remove key from this device** deletes it again.
+
+## Keeping the key safe
+
+The key is never in this repository; it is stored only in each browser that uses the page. To make a leaked key useless anywhere else, restrict it in Google Cloud Console → APIs & Services → Credentials → your key:
+
+- Application restrictions → **Websites** → add `https://minhha-online.github.io/*`
+- API restrictions → **Restrict key** → **Generative Language API**
+
 ## How it keeps the translation accurate
 
 1. **Read**: the AI copies the Vietnamese exactly (for Word and text PDFs it also gets the file's real text). Anything it is not sure about is marked and shown to you **before** translating.

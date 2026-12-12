@@ -590,6 +590,32 @@ $('#api-key').addEventListener('change', e => store.set('apiKey', e.target.value
 $('#model').addEventListener('change', e => store.set('model', e.target.value.trim() || 'gemini-flash-latest'));
 $('#my-terms').addEventListener('change', e => store.set('myTerms', e.target.value));
 $('#double-check').addEventListener('change', e => store.set('doubleCheck', e.target.checked ? '1' : '0'));
+
+// one-tap setup link: #setup=<key and terms>. The part after # never leaves the phone (GitHub does not receive it).
+const b64url = str => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = b => new TextDecoder().decode(b64ToBytes(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)));
+{
+  const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+)$/);
+  if (m) {
+    history.replaceState(null, '', location.pathname + location.search);   // remove the key from the address bar and history entry
+    try {
+      const cfg = JSON.parse(unb64url(m[1]));
+      if (cfg.k) { store.set('apiKey', cfg.k); $('#api-key').value = cfg.k; }
+      if (cfg.t) { store.set('myTerms', cfg.t); $('#my-terms').value = cfg.t; }
+      status('This device is set up. You can start translating — no need to paste anything.', 'ok');
+    } catch { status('This setup link is damaged. Ask for a new one.', 'err'); }
+  }
+}
+$('#make-link').addEventListener('click', async () => {
+  const k = $('#api-key').value.trim();
+  if (!k) { status('Paste your Gemini key first, then make the link.', 'err'); return; }
+  const url = location.origin + location.pathname + '#setup=' + b64url(JSON.stringify({ k, t: $('#my-terms').value.trim() || undefined }));
+  const box = $('#setup-link'); box.value = url; box.hidden = false; box.select();
+  if (navigator.share) { try { await navigator.share({ title: 'Translator setup', text: 'Tap to set up the translator:', url }); return; } catch {} }
+  try { await navigator.clipboard.writeText(url); status('Setup link copied. Paste it in Zalo or Messenger to your sister.', 'ok'); }
+  catch { status('Copy the link in the box below and send it.', 'warn'); }
+});
+$('#forget-key').addEventListener('click', () => { store.set('apiKey', ''); $('#api-key').value = ''; status('The key was removed from this device.', 'ok'); });
 if (!store.get('apiKey', '')) $('#settings').open = true;
 
 $('#file').addEventListener('change', async e => {
