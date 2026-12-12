@@ -55,14 +55,69 @@ button.big{min-height:56px;font-size:18px;padding:0 26px}
 .notes h3{font-size:15px;margin:10px 0 2px}
 .share{border-top:1px solid var(--line);margin-top:14px;padding-top:6px}.share h3{font-size:15px;margin:8px 0 2px}#setup-link{margin-top:10px;font-size:14px}
 details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
+.models-used{margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:14px}
+.models-used h3{font-size:15px;margin:0 0 6px}
+.models-used ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.models-used li{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.models-used .step-name{font-weight:600;min-width:96px}
+.models-used .meta{color:var(--mute);font-size:13px}
+.order-bar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.order-bar button,.add-row button{min-height:36px;padding:0 12px;font-size:14px;border-radius:9px}
+#model-list{list-style:none;margin:8px 0;padding:0;display:grid;gap:6px}
+#model-list li{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+#model-list li.off,#model-list li.nokey{opacity:.55}
+#model-list input[type=checkbox]{width:20px;height:20px;flex:none;margin:0}
+.m-info{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.m-id{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;overflow-wrap:anywhere}
+.badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line);color:var(--mute)}
+.badge.gemini{color:light-dark(#1a5fb4,#8bb8ff);border-color:light-dark(#c6dafc,#34517a)}
+.badge.openrouter{color:light-dark(#6a2fb0,#cda8ff);border-color:light-dark(#dec8fa,#553a7a)}
+.badge.warn{color:var(--warn);border-color:var(--warn)}
+.badge.ok{color:var(--ok);border-color:var(--ok)}
+.badge.err{color:var(--acc);border-color:var(--acc)}
+.pick.drag{border-color:var(--acc);background:light-dark(#fdf4f3,#2c1c1a)}
+.b-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+#batch-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:10px}
+.b-item{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}
+.b-item.done{border-color:light-dark(#b7dfc6,#2c5c3f)}
+.b-item.warn{border-color:light-dark(#e6c47a,#6e531b)}
+.b-item.err{border-color:var(--acc)}
+.b-item.active{border-color:light-dark(#9abcf2,#3a5b8c)}
+.b-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.b-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;flex:1}
+.b-name{font-weight:600;overflow-wrap:anywhere}
+.b-meta{font-size:13.5px;color:var(--mute);margin:0;overflow-wrap:anywhere}
+.b-err{font-size:14px;color:var(--acc);margin:0}
+.b-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.b-actions button,.b-actions .btn{min-height:40px;padding:0 14px;font-size:14.5px;border-radius:10px}
+.b-rm{min-height:32px;min-width:32px;padding:0 8px;font-size:15px;border-radius:8px;flex:none}
+#unclear-list img{max-width:100%;max-height:150px;display:block;margin:6px 0;border-radius:6px;border:1px solid var(--line)}
+.m-btns{display:flex;gap:4px;flex:none}
+.m-btns button{min-height:34px;min-width:34px;padding:0 8px;font-size:15px;border-radius:8px}
+.add-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.add-row select{width:auto;min-width:120px;padding:8px 10px;font-size:14px}
+.add-row input{flex:1;min-width:170px;padding:8px 10px;font-size:14px}
 </style>
 </head>
 <body>
 <main>
 <h1>VI → EN translator</h1>
-<p class="sub">Choose a Vietnamese PDF, Word file or photos. You get one A4 PDF: English translation first, original Vietnamese after.</p>
+<p class="sub">Choose Vietnamese PDFs, Word files or photos. Each document becomes one A4 PDF: English translation first, original Vietnamese after.</p>
 
 <div id="status" class="status" hidden></div>
+
+<section id="batch" hidden>
+  <div class="b-head">
+    <h2 id="batch-title">Files</h2>
+    <div class="order-bar" style="margin:0">
+      <button id="batch-resume" type="button" class="sec" hidden>Resume</button>
+      <button id="batch-stop" type="button" class="sec" hidden>Stop remaining</button>
+      <button id="batch-clear" type="button" class="sec">Clear list</button>
+    </div>
+  </div>
+  <p id="batch-summary" class="hint"></p>
+  <ul id="batch-list"></ul>
+</section>
 
 <section id="done" hidden>
   <h2>Your PDF is ready</h2>
@@ -84,6 +139,11 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 
 <section id="checks" class="notes" hidden>
   <h2>3. Please look at these points</h2>
+  <div id="unclear-box" hidden>
+    <h3>Parts that were hard to read</h3>
+    <p class="hint">The batch used the AI’s best reading so it would not stop. Check these against the English below and edit if needed.</p>
+    <ul id="unclear-list"></ul>
+  </div>
   <div id="num-box" hidden>
     <h3>Numbers that do not match</h3>
     <p class="hint">An automatic check compares every number in the Vietnamese with the English. Fix the English below if something is really missing or wrong.</p>
@@ -99,47 +159,63 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 
 
 <section>
-  <h2>1. Choose the document</h2>
-  <label class="pick" for="file"><b>Tap to choose a PDF, Word file or photos</b><span>One PDF or .docx, or several photos of the same document (in page order)</span>
+  <h2>1. Choose documents</h2>
+  <label class="pick" for="file"><b>Tap to choose PDFs, Word files or photos</b><span>Choose one or many files at once. Each completed file appears right away with its PDF.</span>
     <input id="file" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*" multiple></label>
+  <label class="check"><input id="combine-photos" type="checkbox"> Combine selected photos into one document (for multi-page photo scans)</label>
   <div id="picked" hidden>
     <p id="file-name" class="hint"></p>
     <div id="thumbs"></div>
   </div>
-  <p class="hint">Translation starts by itself after you choose the file.</p>
+  <p class="hint">Translation starts by itself after you choose files.</p>
   <div class="row"><button id="go" class="sec" disabled>Translate again</button></div>
 </section>
 
 
 
 <section id="result" hidden>
-  <h2>English translation</h2>
+  <h2 id="result-title">English translation</h2>
   <p class="hint">You can tap the text below and edit it, then press “Make PDF again”.</p>
+  <div id="result-batch-bar" class="row" hidden>
+    <button id="result-remake" type="button">Save edits &amp; remake PDF</button>
+    <button id="result-close" type="button" class="sec">Close preview</button>
+  </div>
   <div id="preview" class="paper" contenteditable="true" spellcheck="false"></div>
   <div id="fixed-box" class="notes" hidden>
     <h3>Corrected by the double-check</h3>
     <ul id="fixed-list"></ul>
   </div>
+  <div id="models-used" class="models-used" hidden></div>
   <details class="vi"><summary>Show the Vietnamese text the AI read</summary><div id="vi-preview" class="paper"></div></details>
 </section>
 
 <details id="settings">
-  <summary>Settings — AI service, keys, my terms</summary>
-  <label for="provider">AI service</label>
-  <select id="provider"><option value="gemini">Google Gemini (free key)</option><option value="openrouter">OpenRouter (free models only)</option></select>
+  <summary>Settings — API keys, model order, my terms</summary>
   <label for="api-key">Free Gemini API key (from aistudio.google.com → Get API key). Saved only in this browser.</label>
   <input id="api-key" type="password" autocomplete="off" placeholder="AIza…">
-  <label for="model">Model</label>
-  <input id="model" type="text" list="models" value="gemini-flash-latest">
-  <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
-  <p class="hint">Keep <b>gemini-flash-latest</b> (free). The page moves to the next free Gemini model by itself when one is used up.</p>
   <label for="or-key">OpenRouter API key (from openrouter.ai → Keys). Only free models are used, so it costs nothing.</label>
   <input id="or-key" type="password" autocomplete="off" placeholder="sk-or-…">
+  <label for="model-list">Model order (tried from top to bottom)</label>
+  <p class="hint">The page tries enabled models from top to bottom and automatically switches to the next one (across both Gemini and OpenRouter) when a model runs out of requests or is busy. Models for a service without a key are skipped.</p>
+  <div class="order-bar">
+    <button id="order-gemini" type="button" class="sec">Gemini first</button>
+    <button id="order-or" type="button" class="sec">OpenRouter first</button>
+    <button id="order-refresh" type="button" class="sec">Refresh list</button>
+    <button id="order-reset" type="button" class="sec">Reset order</button>
+    <button id="clear-spent" type="button" class="sec" hidden>Clear today’s limits</button>
+  </div>
+  <ol id="model-list"></ol>
+  <div class="add-row">
+    <select id="add-provider" aria-label="AI service for custom model"><option value="gemini">Gemini</option><option value="openrouter">OpenRouter</option></select>
+    <input id="add-model-id" type="text" autocomplete="off" placeholder="Add model ID (e.g. gemini-2.5-flash)" aria-label="Custom model ID">
+    <button id="add-model" type="button" class="sec">Add</button>
+  </div>
+  <p id="order-msg" class="hint" hidden></p>
   <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
   <div class="share">
     <h3>Personal link for your sister (or another device)</h3>
-    <p class="hint">Makes a link with your key and your terms inside. Whoever opens it can translate right away, with nothing to paste. Send it only to people you trust; anyone with the link can use your free quota.</p>
-    <div class="row"><button id="make-link" class="sec">Make personal link</button><button id="forget-key" class="sec">Remove key from this device</button></div>
+    <p class="hint">Makes a link with your keys, model order and terms inside. Whoever opens it can translate right away, with nothing to paste. Send it only to people you trust; anyone with the link can use your free quota.</p>
+    <div class="row"><button id="make-link" class="sec">Make personal link</button><button id="forget-key" class="sec">Remove keys from this device</button></div>
     <input id="setup-link" type="text" readonly hidden aria-label="Setup link">
   </div>
   <label for="my-terms">My terms — one per line, <code>Vietnamese = English</code>. These override the built-in list.</label>

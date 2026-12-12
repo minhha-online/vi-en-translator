@@ -2,16 +2,16 @@
 
 A free web page that turns a Vietnamese document into **one A4 PDF: the English translation first, the original Vietnamese pages after it.**
 
-- Input: a PDF (scanned or not), a Word file (.docx), or photos of the pages.
-- Translation: Google Gemini with **your own free API key** (no server, no cost). The key is kept only in your browser.
+- Input: PDFs (scanned or not), Word files (.docx), or photos — one or many files at once.
+- Translation: Google Gemini and/or free OpenRouter models with **your own free API key(s)** (no server, no cost). Keys are kept only in your browser.
 - Works on phone and computer.
 
 ## How to use
 
-1. Get a free key: go to <https://aistudio.google.com>, sign in, **Get API key → Create API key**.
-2. Open the page, tap **Settings**, paste the key (once per browser).
-3. Choose the file. Translation starts by itself.
-4. If part of a scan is hard to read, the page shows you that piece of the image: correct the Vietnamese text and tap **Continue**.
+1. Get a free key: go to <https://aistudio.google.com>, sign in, **Get API key → Create API key** (and optionally a free OpenRouter key at <https://openrouter.ai>).
+2. Open the page, tap **Settings**, paste your key(s) (once per browser).
+3. Choose one or many files (or drop them onto the picker). By default each photo becomes its own PDF; tick **Combine selected photos into one document** for multi-page photo scans. Translation starts by itself.
+4. For a single file, if part of a scan is hard to read, the page pauses so you can correct the Vietnamese text before translating. For a multi-file batch, each finished file appears right away with **Share PDF**, **Download**, **Open**, and **View / Edit** (or **Review warnings**) buttons without pausing the rest of the queue.
 5. Tap **Share PDF** and choose Zalo or Messenger.
 
 ## Personal link (nothing to set up)
@@ -34,18 +34,23 @@ The key is never in this repository; it is stored only in each browser that uses
 
 Signatures and seals are written as title, "(Signed and sealed)" or "(Signed)", and name. The national emblem, photos and logos are kept.
 
-## AI service: Gemini or OpenRouter
+## AI services and model order (Gemini + OpenRouter)
 
-Settings → **AI service** chooses which one is used:
+You can paste a **Google Gemini** key, an **OpenRouter** key, or both in Settings:
 
 - **Google Gemini** with a free key from aistudio.google.com.
-- **OpenRouter** with a key from openrouter.ai. Only **free** models are used, so it costs nothing. The page reads OpenRouter's model list and prefers the free models that read Vietnamese scans best in our tests (meta/muse-ember, google/gemma-4-31b), moving to the next one if a model is busy or fails. OpenRouter's free limit is per account (about 50 requests a day without credits) and resets at 00:00 UTC (07:00 in Vietnam).
+- **OpenRouter** with a key from openrouter.ai. Only **free** models are used, so it costs nothing. The page reads OpenRouter's model list and prioritizes the free models that read Vietnamese scans best in our tests (`meta/muse-ember`, `google/gemma-4-31b`, etc.).
 
-The personal link carries both keys and the chosen service.
+Under **Settings → Model order**, all Gemini and free OpenRouter models appear in one combined priority list. You can move models up or down (`↑` / `↓`), switch quickly between **Gemini first** and **OpenRouter first**, turn individual models on or off, or add a custom model ID. When a model is busy, fails, or runs out of requests, the page automatically moves to the next enabled model — across both services — and skips any service that has no key. After each translation, an **AI models used** box below the result shows which service and model ran each step so you can compare results.
+
+The personal link carries both keys, your custom model order/toggles, and your terms.
 
 ## Free limits
 
-Google's free tier allows about 20 requests per day **per model**; one document uses 3. The page automatically moves to the next free Gemini Flash model when one is used up, which gives roughly 20–25 documents a day. Limits reset at midnight US Pacific time (about 14:00–15:00 in Vietnam). On the free tier Google may use the content to improve its products.
+- **Google Gemini**: allows about 20 requests per day **per model** (one document uses 3) and resets at midnight US Pacific time (about 14:00–15:00 in Vietnam). On the free tier Google may use the content to improve its products.
+- **OpenRouter**: allows about 50 free requests per day **per account** (without credits) and resets at 00:00 UTC (07:00 in Vietnam).
+
+When you have both keys saved, exhausting one service automatically continues on the other.
 
 ## For developers
 

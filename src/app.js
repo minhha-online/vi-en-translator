@@ -77,13 +77,13 @@ function canvasToPage(canvas, text = null) {
   return { canvas, w: canvas.width, h: canvas.height, dataUrl: canvas.toDataURL('image/jpeg', 0.88), text };
 }
 
-async function loadPdf(file) {
+async function loadPdf(file, onProgress = status) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const lib = await getPdfjs();
   const doc = await lib.getDocument({ data: bytes.slice() }).promise;
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
-    status(`Reading page ${i} of ${doc.numPages}…`);
+    onProgress(`Reading page ${i} of ${doc.numPages}…`);
     const page = await doc.getPage(i);
     const v1 = page.getViewport({ scale: 1 });
     const vp = page.getViewport({ scale: MAX_SIDE / Math.max(v1.width, v1.height) });
@@ -124,7 +124,7 @@ function addWordFonts() {
   const st = document.createElement('style'); st.textContent = css; document.head.append(st);
 }
 
-async function loadDocx(file) {
+async function loadDocx(file, onProgress = status) {
   addWordFonts();
   const host = document.createElement('div');
   host.style.cssText = 'position:absolute;left:-30000px;top:0;background:#fff;color:#000';
@@ -143,7 +143,7 @@ async function loadDocx(file) {
     if (!sections.length) throw new Error('This Word file looks empty.');
     const pages = [];
     for (const [i, s] of sections.entries()) {
-      status(`Drawing Word page ${i + 1} of ${sections.length}…`);
+      onProgress(`Drawing Word page ${i + 1} of ${sections.length}…`);
       const full = await html2canvas(s, { scale: 2, backgroundColor: '#fff', logging: false, useCORS: true });
       // a section longer than one A4 page is cut into A4-sized pieces
       const pageH = Math.round(full.width * A4[1] / A4[0]);
@@ -164,25 +164,64 @@ async function loadDocx(file) {
   } finally { host.remove(); }
 }
 
-async function loadFiles(files) {
+const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const isImg = f => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name);
+const isDocx = f => /\.docx$/i.test(f.name);
+const isOldDoc = f => /\.doc$/i.test(f.name);
+const stripExt = name => String(name || '').replace(/\.[^.]+$/, '') || 'document';
+
+async function loadDocumentFiles(files, onProgress = status) {
   files = [...files];
-  if (!files.length) return;
-  const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-  const isImg = f => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name);
-  const isDocx = f => /\.docx$/i.test(f.name);
-  if (files.some(f => /\.doc$/i.test(f.name))) throw new Error('Old .doc Word files are not supported. Open it in Word and save as .docx or PDF, then choose that file.');
+  if (!files.length) return null;
+  if (files.some(isOldDoc)) throw new Error('Old .doc Word files are not supported. Open it in Word and save as .docx or PDF, then choose that file.');
   const single = files.filter(f => isPdf(f) || isDocx(f));
   const imgs = files.filter(isImg);
   if (single.length > 1 || (single.length && imgs.length)) throw new Error('Choose one PDF or Word file, or several photos of the same document.');
   if (!single.length && !imgs.length) throw new Error('This file type is not supported. Use PDF, Word (.docx) or photos (JPG, PNG).');
-  state.baseName = files[0].name.replace(/\.[^.]+$/, '') || 'document';
-  if (single.length) Object.assign(state, isPdf(single[0]) ? await loadPdf(single[0]) : await loadDocx(single[0]));
-  else {
-    imgs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    const pages = [];
-    for (const [i, f] of imgs.entries()) { status(`Reading photo ${i + 1} of ${imgs.length}…`); pages.push(await loadImage(f)); }
-    state.pages = pages; state.source = { kind: 'images' };
+  const baseName = stripExt(files[0].name);
+  if (single.length) {
+    const data = isPdf(single[0]) ? await loadPdf(single[0], onProgress) : await loadDocx(single[0], onProgress);
+    return { baseName, ...data };
   }
+  imgs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const pages = [];
+  for (const [i, f] of imgs.entries()) { onProgress(`Reading photo ${i + 1} of ${imgs.length}…`); pages.push(await loadImage(f)); }
+  return { baseName, pages, source: { kind: 'images' } };
+}
+
+function planFileJobs(fileList, combinePhotos = false) {
+  const files = [...fileList];
+  if (!files.length) return [];
+  const docJobs = [], badJobs = [], imgs = [];
+  for (const f of files) {
+    if (isOldDoc(f)) {
+      badJobs.push({ files: [f], baseName: stripExt(f.name), displayName: f.name, initError: 'Old .doc Word files are not supported. Open it in Word and save as .docx or PDF, then choose that file.' });
+    } else if (isPdf(f) || isDocx(f)) {
+      docJobs.push({ files: [f], baseName: stripExt(f.name), displayName: f.name });
+    } else if (isImg(f)) {
+      imgs.push(f);
+    } else {
+      badJobs.push({ files: [f], baseName: stripExt(f.name), displayName: f.name, initError: 'This file type is not supported. Use PDF, Word (.docx) or photos (JPG, PNG).' });
+    }
+  }
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  imgs.sort(byName);
+  if (imgs.length) {
+    if (combinePhotos && imgs.length > 1) {
+      const base = stripExt(imgs[0].name);
+      docJobs.push({ files: imgs, baseName: base, displayName: `${base} (${imgs.length} photos)` });
+    } else {
+      for (const f of imgs) docJobs.push({ files: [f], baseName: stripExt(f.name), displayName: f.name });
+    }
+  }
+  docJobs.sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { numeric: true }));
+  return [...docJobs, ...badJobs];
+}
+
+async function loadFiles(files) {
+  const res = await loadDocumentFiles(files, status);
+  if (!res) return;
+  Object.assign(state, res);
   renderThumbs();
   status('');
 }
@@ -203,74 +242,204 @@ function renderThumbs() {
 // ---------- AI calls ----------
 const END_RE = /<div class=["']?end["']?>\s*<\/div>\s*$/i;
 
-// ---------- AI providers ----------
-// Both Google Gemini and OpenRouter speak the same "chat completions" format; Settings chooses which one is used.
+// ---------- AI providers & unified priority list ----------
+// Both Google Gemini and OpenRouter speak the same "chat completions" format.
 const PROVIDERS = {
   gemini: { name: 'Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai/', keyName: 'apiKey' },
   openrouter: { name: 'OpenRouter', base: 'https://openrouter.ai/api/v1/', keyName: 'orKey' }
 };
-const providerId = () => (store.get('provider', 'gemini') === 'openrouter' ? 'openrouter' : 'gemini');
 const providerKey = id => store.get(PROVIDERS[id].keyName, '').trim();
+const hasAnyKey = () => !!(providerKey('gemini') || providerKey('openrouter'));
+const entryKey = (p, id) => `${p}:${id}`;
+function parseEntry(s) {
+  const i = String(s || '').indexOf(':');
+  return i > 0 ? { p: s.slice(0, i), id: s.slice(i + 1) } : null;
+}
+const isFreeOrId = id => id === 'openrouter/free' || /:free$/i.test(id);
 
-// Gemini: free Flash models, newest first. The model list is read once per visit, so new models are used
+async function fetchWithTimeout(url, opts = {}, ms = 8000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try { return await fetch(url, { ...opts, signal: ctrl.signal }); }
+  finally { clearTimeout(t); }
+}
+
+// Gemini: free Flash models, newest first. The model list is read once per key, so new models are used
 // automatically and retired ones are skipped. Each model has its own free daily limit.
-let geminiChain = null;
-async function getGeminiChain(key) {
-  if (geminiChain) return geminiChain;
-  const chosen = store.get('model', 'gemini-flash-latest').trim() || 'gemini-flash-latest';
+const DEFAULT_GEMINI_IDS = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-flash-lite-latest'];
+const makeGeminiModel = id => ({ p: 'gemini', id, vision: true, structured: true, jsonMode: true, reasoning: 'effort' });
+
+let geminiModelsCache = null;
+async function getGeminiModels(key, force = false) {
+  if (!key) return DEFAULT_GEMINI_IDS.map(makeGeminiModel);
+  if (!force && geminiModelsCache && geminiModelsCache.key === key) return geminiModelsCache.list;
   let found = [];
   try {
-    const r = await fetch(PROVIDERS.gemini.base + 'models', { headers: { Authorization: 'Bearer ' + key } });
+    const r = await fetchWithTimeout(PROVIDERS.gemini.base + 'models', { headers: { Authorization: 'Bearer ' + key } });
     if (r.ok) found = ((await r.json()).data || []).map(m => String(m.id).replace(/^models\//, ''));
   } catch {}
   const ver = id => parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)-flash$/) || [])[1] || 0);
   const flash = found.filter(id => ver(id) > 0).sort((a, b) => ver(b) - ver(a));
   const lite = found.includes('gemini-flash-lite-latest') || !found.length ? ['gemini-flash-lite-latest'] : [];
-  geminiChain = [...new Set([chosen, 'gemini-flash-latest', ...(found.length ? flash : ['gemini-3.8-flash', 'gemini-3.5-flash']), ...lite])]
-    .map(id => ({ id, structured: true, reasoning: 'effort' }));
-  return geminiChain;
+  const ids = [...new Set(['gemini-flash-latest', ...(found.length ? flash : ['gemini-3.8-flash', 'gemini-3.5-flash']), ...lite])];
+  const list = ids.map(makeGeminiModel);
+  if (found.length) geminiModelsCache = { key, list };
+  return list;
 }
 
 // OpenRouter: FREE models only, ranked by how well they read Vietnamese scans in our tests.
 // Reading (step 1) needs a model that accepts images.
-let orModels = null;
 const OR_RANK = [/muse-ember/, /gemma-4-31b/, /gemma/, /nemotron.*ultra/, /nemotron.*super/, /nemotron/, /qwen/, /llama/, /mistral/, /deepseek/];
-async function getOpenRouterChain(vision) {
-  if (!orModels) {
-    let list = [];
-    try { const r = await fetch(PROVIDERS.openrouter.base + 'models'); if (r.ok) list = (await r.json()).data || []; } catch {}
-    orModels = list.filter(m => {
-      const p = m.pricing || {};
-      const free = String(m.id).endsWith(':free') || (+p.prompt === 0 && +p.completion === 0 && +(p.request || 0) === 0);
-      return free && !/lyria|toolcall|embed|tts|audio|1\.7b|\b[1-4]b\b/i.test(m.id) && (m.context_length || 0) >= 32000 && m.id !== 'openrouter/free';
-    }).map(m => {
-      const sp = m.supported_parameters || [];
-      return {
-        id: m.id, vision: (m.architecture?.input_modalities || []).includes('image'),
-        structured: sp.includes('structured_outputs'), jsonMode: sp.includes('response_format'),
-        reasoning: sp.includes('reasoning') ? 'openrouter' : null
-      };
-    });
-    const rank = id => { const i = OR_RANK.findIndex(r => r.test(id)); return i < 0 ? 99 : i; };
-    orModels.sort((a, b) => rank(a.id) - rank(b.id));
-    orModels.push({ id: 'openrouter/free', vision: true, structured: true, reasoning: 'openrouter' });   // OpenRouter's own picker, last
-  }
-  return orModels.filter(m => !vision || m.vision);
+const DEFAULT_OR_MODELS = [
+  'meta/muse-ember-1.1:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'openrouter/free'
+].map(id => ({ p: 'openrouter', id, vision: true, structured: id === 'openrouter/free', jsonMode: false, reasoning: 'openrouter' }));
+
+let orModelsCache = null;
+async function getOpenRouterModels(force = false) {
+  if (!force && orModelsCache) return orModelsCache;
+  let list = [];
+  try {
+    const r = await fetchWithTimeout(PROVIDERS.openrouter.base + 'models');
+    if (r.ok) list = (await r.json()).data || [];
+  } catch {}
+  if (!list.length) return DEFAULT_OR_MODELS;
+  const models = list.filter(m => {
+    const p = m.pricing || {};
+    const free = String(m.id).endsWith(':free') || (+p.prompt === 0 && +p.completion === 0 && +(p.request || 0) === 0);
+    return free && !/lyria|toolcall|embed|tts|audio|1\.7b|\b[1-4]b\b/i.test(m.id) && (m.context_length || 0) >= 32000 && m.id !== 'openrouter/free';
+  }).map(m => {
+    const sp = m.supported_parameters || [];
+    return {
+      p: 'openrouter',
+      id: m.id,
+      vision: (m.architecture?.input_modalities || []).includes('image'),
+      structured: sp.includes('structured_outputs'),
+      jsonMode: sp.includes('response_format'),
+      reasoning: sp.includes('reasoning') ? 'openrouter' : null
+    };
+  });
+  const rank = id => { const i = OR_RANK.findIndex(r => r.test(id)); return i < 0 ? 99 : i; };
+  models.sort((a, b) => rank(a.id) - rank(b.id));
+  models.push({ p: 'openrouter', id: 'openrouter/free', vision: true, structured: true, reasoning: 'openrouter' });   // OpenRouter's own picker, last
+  orModelsCache = models;
+  return orModelsCache;
 }
 
-// Google resets free daily limits at midnight US Pacific time
-const quotaDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
-function spentToday() {
-  try { const o = JSON.parse(store.get('spent', '{}')); return new Set(Object.keys(o).filter(m => o[m] === quotaDay())); } catch { return new Set(); }
+function loadSavedOrder() {
+  try { const a = JSON.parse(store.get('modelOrder', '')); return Array.isArray(a) ? a.filter(s => typeof s === 'string') : null; }
+  catch { return null; }
 }
-function markSpent(model) {
-  let o = {}; try { o = JSON.parse(store.get('spent', '{}')); } catch {}
-  o[model] = quotaDay(); store.set('spent', JSON.stringify(o));
+const saveOrder = keys => store.set('modelOrder', keys ? JSON.stringify(keys) : '');
+function loadDisabled() {
+  try { const a = JSON.parse(store.get('modelDisabled', '')); return new Set(Array.isArray(a) ? a : []); }
+  catch { return new Set(); }
 }
-const LIMIT_MSG = {
-  gemini: 'Today\'s free Gemini limit is used up on all free models. It resets every day at midnight US Pacific time (about 14:00–15:00 Vietnam time). You can switch to OpenRouter in Settings, or add a second free Gemini key from another Google account.',
-  openrouter: 'Today\'s free OpenRouter limit is used up. It resets every day at 00:00 UTC (07:00 Vietnam time). You can switch to Gemini in Settings.'
-};
+const saveDisabled = set => store.set('modelDisabled', set.size ? JSON.stringify([...set]) : '');
+
+async function getCombinedChain({ needGemini = false, needOr = false, force = false } = {}) {
+  const gKey = providerKey('gemini'), oKey = providerKey('openrouter');
+  const [gList, oList] = await Promise.all([
+    needGemini || gKey ? getGeminiModels(gKey, force) : Promise.resolve([]),
+    needOr || oKey ? getOpenRouterModels(force) : Promise.resolve([])
+  ]);
+
+  const legacyModel = store.get('model', '').trim();
+  const legacyProvider = store.get('provider', '').trim();
+  let gem = gList;
+  if (legacyModel && gem.length) {
+    const existing = gem.find(m => m.id === legacyModel);
+    gem = [existing || makeGeminiModel(legacyModel), ...gem.filter(m => m.id !== legacyModel)];
+  }
+  const catalog = legacyProvider === 'openrouter' ? [...oList, ...gem] : [...gem, ...oList];
+
+  const savedOrder = loadSavedOrder();
+  const disabled = loadDisabled();
+  let list;
+  if (savedOrder) {
+    const byKey = new Map(catalog.map(m => [entryKey(m.p, m.id), m]));
+    const seen = new Set();
+    list = [];
+    for (const s of savedOrder) {
+      if (seen.has(s)) continue;
+      const hit = byKey.get(s);
+      if (hit) { seen.add(s); list.push(hit); continue; }
+      const parsed = parseEntry(s);
+      if (!parsed || !PROVIDERS[parsed.p]) continue;
+      if (parsed.p === 'openrouter' && !isFreeOrId(parsed.id)) continue;
+      seen.add(s);
+      list.push(parsed.p === 'gemini'
+        ? { ...makeGeminiModel(parsed.id), custom: true }
+        : { p: 'openrouter', id: parsed.id, vision: true, structured: false, jsonMode: false, reasoning: 'openrouter', custom: true });
+    }
+    for (const m of catalog) {
+      const k = entryKey(m.p, m.id);
+      if (!seen.has(k)) { seen.add(k); list.push(m); }
+    }
+  } else {
+    list = catalog;
+  }
+
+  return list.map(m => {
+    const key = entryKey(m.p, m.id);
+    return { ...m, key, enabled: !disabled.has(key) };
+  });
+}
+
+// Google resets free daily limits at midnight US Pacific time; OpenRouter resets at 00:00 UTC.
+const quotaDay = tz => new Date().toLocaleDateString('en-CA', { timeZone: tz });
+const providerQuotaDay = p => (p === 'openrouter' ? quotaDay('UTC') : quotaDay('America/Los_Angeles'));
+
+function readSpent() {
+  let raw = {};
+  try { raw = JSON.parse(store.get('spent', '{}')); } catch {}
+  const out = {};
+  for (const [k, v] of Object.entries(raw || {})) out[k.includes(':') ? k : `gemini:${k}`] = v;
+  return out;
+}
+
+function isSpentToday(m) {
+  const spent = readSpent();
+  if (m.p === 'openrouter') return spent['openrouter:*'] === providerQuotaDay('openrouter');
+  return spent[entryKey('gemini', m.id)] === providerQuotaDay('gemini');
+}
+
+function markSpent(p, id) {
+  const spent = readSpent();
+  spent[p === 'openrouter' ? 'openrouter:*' : entryKey('gemini', id)] = providerQuotaDay(p);
+  store.set('spent', JSON.stringify(spent));
+  const btn = $('#clear-spent');
+  if (btn) btn.hidden = false;
+  if ($('#settings').open && uiChain.length) paintModelOrder();
+}
+
+function clearSpent(p = null) {
+  if (!p) store.set('spent', '');
+  else {
+    const spent = readSpent();
+    for (const k of Object.keys(spent)) if (k.startsWith(p + ':')) delete spent[k];
+    store.set('spent', Object.keys(spent).length ? JSON.stringify(spent) : '');
+  }
+  const btn = $('#clear-spent');
+  if (btn) btn.hidden = !hasAnySpentToday();
+  if ($('#settings').open && uiChain.length) paintModelOrder();
+}
+
+function hasAnySpentToday() {
+  const spent = readSpent();
+  const gDay = providerQuotaDay('gemini'), oDay = providerQuotaDay('openrouter');
+  return Object.entries(spent).some(([k, d]) => (k.startsWith('openrouter:') ? d === oDay : d === gDay));
+}
+
+function limitMessage() {
+  const g = !!providerKey('gemini'), o = !!providerKey('openrouter');
+  if (g && o) return 'Today\'s free limits are used up on all enabled Gemini and OpenRouter models. Gemini resets at midnight US Pacific time (about 14:00–15:00 Vietnam time) and OpenRouter resets at 00:00 UTC (07:00 Vietnam time).';
+  if (g) return 'Today\'s free Gemini limit is used up on all enabled models. It resets at midnight US Pacific time (about 14:00–15:00 Vietnam time). You can add a free OpenRouter key in Settings to keep going.';
+  return 'Today\'s free OpenRouter limit is used up. It resets at 00:00 UTC (07:00 Vietnam time). You can add a free Gemini key in Settings to keep going.';
+}
 
 // pull the JSON object out of an answer (some free models add text around it)
 function extractJson(text) {
@@ -281,40 +450,85 @@ function extractJson(text) {
   throw new Error('no JSON in answer');
 }
 
-async function askAI({ label, system, content, schema, needsEnd = false, effort = 'medium', vision = false }) {
-  const pid = providerId(), P = PROVIDERS[pid], key = providerKey(pid);
-  if (!key) { openSettings(); throw new Error(`Add your ${P.name} API key first (Settings, at the bottom of the page).`); }
-  let models = pid === 'gemini' ? await getGeminiChain(key) : await getOpenRouterChain(vision);
-  if (pid === 'gemini') { const spent = spentToday(); models = models.filter(m => !spent.has(m.id)); }
-  if (!models.length) throw new Error(pid === 'gemini' ? LIMIT_MSG.gemini : 'No free OpenRouter model that can do this step is available right now. Try again later or switch to Gemini in Settings.');
+async function askAI({ step, label, system, content, schema, needsEnd = false, effort = 'medium', vision = false, log = state.log, onProgress = status }) {
+  const stopErr = msg => Object.assign(new Error(msg), { stopBatch: true });
+  if (!hasAnyKey()) { openSettings(); throw stopErr('Add a Gemini or OpenRouter API key first (Settings, at the bottom of the page).'); }
+  const chain = await getCombinedChain({ needGemini: !!providerKey('gemini'), needOr: !!providerKey('openrouter') });
+  const enabled = chain.filter(m => m.enabled);
+  if (!enabled.length) throw stopErr('No models are enabled. Turn on at least one model in Settings.');
+  const withKey = enabled.filter(m => providerKey(m.p));
+  if (!withKey.length) throw stopErr('None of your enabled models have an API key. Add a key or enable another model in Settings.');
+  const capable = withKey.filter(m => !vision || m.vision);
+  if (!capable.length) throw stopErr('None of your enabled models can read page images (Step 1). Enable a Gemini model or a vision-capable OpenRouter model in Settings.');
+  const models = capable.filter(m => !isSpentToday(m));
+  if (!models.length) throw stopErr(limitMessage());
+
   const schemaNote = `\n\nAnswer with ONE JSON object only (no other text), following this JSON schema:\n${JSON.stringify(schema)}`;
   const started = Date.now();
-  let note = '';
-  const tick = setInterval(() => status(`${label}… ${Math.round((Date.now() - started) / 1000)} s${note}`), 1000);
-  let mi = 0, busy = 0, bad = 0, net = 0, sawDaily = false;
-  const next = why => { mi++; busy = 0; bad = 0; note = models[mi] ? ` (${why}; switching to ${models[mi].id})` : ''; };
+  let attemptStarted = started;
+  let mi = 0, busy = 0, bad = 0, net = 0, sawDaily = false, note = '';
+  const skipped = [], badKeys = new Set();
+  const hasMore = () => models.slice(mi + 1).some(x => !badKeys.has(x.p) && !isSpentToday(x));
+  const showProgress = () => {
+    const cur = models[mi];
+    const who = cur ? ` [${PROVIDERS[cur.p].name}: ${cur.id}]` : '';
+    onProgress(`${label}… ${Math.round((Date.now() - started) / 1000)} s${who}${note}`);
+  };
+  const advance = why => {
+    const prev = models[mi];
+    if (prev) skipped.push({ provider: prev.p, model: prev.id, why });
+    mi++; busy = 0; bad = 0; net = 0; attemptStarted = Date.now();
+    while (models[mi] && (badKeys.has(models[mi].p) || isSpentToday(models[mi]))) mi++;
+    note = models[mi] ? ` (${why}; switching to ${PROVIDERS[models[mi].p].name} ${models[mi].id})` : '';
+    showProgress();
+  };
+  showProgress();
+  const tick = setInterval(showProgress, 1000);
   try {
     while (true) {
       const m = models[mi];
-      if (!m) throw new Error(sawDaily ? LIMIT_MSG[pid] : `The free ${P.name} models are busy right now or could not do this step. Please try again in a few minutes${pid === 'gemini' ? ', or switch to OpenRouter in Settings' : ', or switch to Gemini in Settings'}.`);
+      if (!m) {
+        if (badKeys.size && !sawDaily && skipped.every(s => badKeys.has(s.provider))) {
+          const names = [...badKeys].map(p => PROVIDERS[p].name).join(' and ');
+          throw stopErr(`Your ${names} API key was rejected. Check it in Settings.`);
+        }
+        if (sawDaily && !models.some(x => !badKeys.has(x.p) && !isSpentToday(x))) {
+          if (badKeys.size) {
+            const names = [...badKeys].map(p => PROVIDERS[p].name).join(' and ');
+            throw stopErr(`Your ${names} API key was rejected, and the remaining models hit their daily limit. Check Settings.`);
+          }
+          throw stopErr(limitMessage());
+        }
+        throw new Error('All enabled models failed or are busy right now. Please try again in a few minutes, or check Settings.');
+      }
+      const P = PROVIDERS[m.p], key = providerKey(m.p);
       const body = { model: m.id, messages: [{ role: 'system', content: system + (m.structured ? '' : schemaNote) }, { role: 'user', content }], temperature: 0.1 };
       if (m.structured) body.response_format = { type: 'json_schema', json_schema: { name: 'result', strict: false, schema } };
       else if (m.jsonMode) body.response_format = { type: 'json_object' };
       if (m.reasoning === 'effort') body.reasoning_effort = effort;
       if (m.reasoning === 'openrouter') body.reasoning = { effort, exclude: true };
       const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key };
-      if (pid === 'openrouter') headers['X-Title'] = 'VI-EN document translator';
+      if (m.p === 'openrouter') headers['X-Title'] = 'VI-EN document translator';
+
       let res;
       try { res = await fetch(P.base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify(body) }); }
       catch {
-        if (++net < 5) { note = ` (connection problem, retrying ${net + 1}/5)`; await sleep(5000 * net); continue; }
+        const more = hasMore();
+        if (++net < (more ? 3 : 5)) { note = ` (connection problem on ${P.name}, retrying ${net + 1}/${more ? 3 : 5})`; showProgress(); await sleep((more ? 3000 : 5000) * net); continue; }
+        if (more) { advance(`could not reach ${P.name}`); continue; }
         throw new Error(`Could not reach ${P.name}. Check your internet connection and try again.`);
       }
+
       if (res.ok) {
         let data;
         try { data = await res.json(); } catch { data = {}; }
         const choice = data.choices?.[0] || {};
-        state.log.push({ label, provider: pid, model: data.model || m.id, secs: Math.round((Date.now() - started) / 1000), finish: choice.finish_reason, usage: data.usage });
+        const actualModel = String(data.model || m.id).replace(/^models\//, '');
+        const entry = {
+          step, label, provider: m.p, model: actualModel, requested: m.id,
+          secs: Math.round((Date.now() - attemptStarted) / 1000), ok: false,
+          skipped: skipped.slice(), finish: choice.finish_reason, usage: data.usage
+        };
         try {
           if (data.error) throw new Error(data.error.message || 'provider error');
           if (choice.finish_reason && !['stop', 'STOP', 'end_turn'].includes(choice.finish_reason)) throw new Error('stopped: ' + choice.finish_reason);
@@ -323,49 +537,69 @@ async function askAI({ label, system, content, schema, needsEnd = false, effort 
             if (typeof obj.html !== 'string' || !END_RE.test(obj.html.trim())) throw new Error('answer cut short');
             obj.html = obj.html.trim().replace(END_RE, '');
           }
+          entry.ok = true;
+          log.push(entry);
           return obj;
         } catch (e) {
-          if (++bad < 2) { note = ` (answer was incomplete, trying again)`; continue; }
-          next(`${m.id} gave an incomplete answer`); continue;
+          entry.error = e.message;
+          log.push(entry);
+          if (++bad < 2) { note = ` (${m.id}: incomplete answer, retrying)`; showProgress(); continue; }
+          advance(`${m.id} gave an incomplete answer`); continue;
         }
       }
+
       const errText = await res.text();
-      if (res.status === 401 || res.status === 403 || (res.status === 400 && /api.?key/i.test(errText))) throw new Error(`Your ${P.name} API key was rejected. Check it in Settings.`);
-      if (res.status === 402) { next(`${m.id} needs credits`); continue; }
-      if (res.status === 404 || res.status === 400 || res.status === 413) { next(`${m.id} cannot do this step`); continue; }
+      if (res.status === 401 || res.status === 403 || (res.status === 400 && /api.?key/i.test(errText))) {
+        badKeys.add(m.p);
+        advance(`${P.name} key rejected`);
+        continue;
+      }
+      if (res.status === 402) { advance(`${m.id} needs credits`); continue; }
+      if (res.status === 404 || res.status === 400 || res.status === 413) { advance(`${m.id} cannot do this step`); continue; }
       if (res.status === 429 && /per.?day|PerDay|free-models-per-day/i.test(errText)) {
         sawDaily = true;
-        if (pid === 'gemini') { markSpent(m.id); next(`free daily limit reached on ${m.id}`); continue; }
-        throw new Error(LIMIT_MSG.openrouter);   // OpenRouter's free limit is for the whole account
+        if (m.p === 'gemini') { markSpent('gemini', m.id); advance(`daily limit reached on ${m.id}`); }
+        else { markSpent('openrouter', '*'); advance('OpenRouter free daily limit reached'); }
+        continue;
       }
-      if (res.status === 429) { if (++busy < 3) { note = ` (free per-minute limit, waiting ${15 * busy} s)`; await sleep(15000 * busy); continue; } next(`${m.id} keeps refusing`); continue; }
-      if (res.status >= 500) { if (++busy < 3) { note = ' (busy, retrying)'; await sleep(6000 * busy); continue; } next(`${m.id} is overloaded`); continue; }
+      if (res.status === 429) {
+        const more = hasMore();
+        const maxBusy = m.p === 'openrouter' && more ? 2 : 3;
+        const waitMs = m.p === 'openrouter' && more ? 6000 : 15000 * (busy + 1);
+        if (++busy < maxBusy) { note = ` (per-minute limit on ${m.id}, waiting ${Math.round(waitMs / 1000)} s)`; showProgress(); await sleep(waitMs); continue; }
+        advance(`${m.id} is rate-limited`); continue;
+      }
+      if (res.status >= 500) {
+        if (++busy < 3) { note = ` (${m.id} busy, retrying)`; showProgress(); await sleep(6000 * busy); continue; }
+        advance(`${m.id} is overloaded`); continue;
+      }
+      if (hasMore()) { advance(`${P.name} error ${res.status}`); continue; }
       throw new Error(`${P.name} returned an error (${res.status}): ${errText.slice(0, 300)}`);
     }
   } finally { clearInterval(tick); }
 }
 
-async function readDocument() {
-  const content = [{ type: 'text', text: `This document has ${state.pages.length} page image(s), in order.` }];
-  state.pages.forEach((p, i) => {
+async function readDocument(pages = state.pages, opts = {}) {
+  const content = [{ type: 'text', text: `This document has ${pages.length} page image(s), in order.` }];
+  pages.forEach((p, i) => {
     content.push({ type: 'text', text: `Page ${i + 1}:` }, { type: 'image_url', image_url: { url: p.dataUrl } });
     if (p.text) content.push({ type: 'text', text: `TEXT FROM FILE for page ${i + 1}:\n${p.text.slice(0, 12000)}` });
   });
-  return askAI({ label: `Step 1 of 3: reading ${state.pages.length} page(s)`, system: READ_PROMPT, content, schema: READ_SCHEMA, needsEnd: true, effort: 'high', vision: true });
+  return askAI({ step: 'Read', label: `Step 1 of 3: reading ${pages.length} page(s)`, system: READ_PROMPT, content, schema: READ_SCHEMA, needsEnd: true, effort: 'high', vision: true, ...opts });
 }
 
-async function translateHtml(viHtml) {
+async function translateHtml(viHtml, opts = {}) {
   const r = await askAI({
-    label: 'Step 2 of 3: translating', system: TRANSLATE_PROMPT + '\n\n' + glossaryText(),
-    content: [{ type: 'text', text: viHtml + '<div class="end"></div>' }], schema: TRANSLATE_SCHEMA, needsEnd: true
+    step: 'Translate', label: 'Step 2 of 3: translating', system: TRANSLATE_PROMPT + '\n\n' + glossaryText(),
+    content: [{ type: 'text', text: viHtml + '<div class="end"></div>' }], schema: TRANSLATE_SCHEMA, needsEnd: true, ...opts
   });
   return r.html;
 }
 
-async function reviewHtml(viHtml, enHtml) {
+async function reviewHtml(viHtml, enHtml, opts = {}) {
   const r = await askAI({
-    label: 'Step 3 of 3: double-checking the translation', system: REVIEW_PROMPT + '\n\n' + glossaryText(),
-    content: [{ type: 'text', text: `VIETNAMESE SOURCE:\n${viHtml}\n\nENGLISH TRANSLATION:\n${enHtml}` }], schema: REVIEW_SCHEMA
+    step: 'Double-check', label: 'Step 3 of 3: double-checking the translation', system: REVIEW_PROMPT + '\n\n' + glossaryText(),
+    content: [{ type: 'text', text: `VIETNAMESE SOURCE:\n${viHtml}\n\nENGLISH TRANSLATION:\n${enHtml}` }], schema: REVIEW_SCHEMA, ...opts
   });
   return Array.isArray(r.fixes) ? r.fixes : [];
 }
@@ -387,8 +621,8 @@ function applyFixes(enHtml, fixes) {
 
 // ---------- HTML clean-up ----------
 const ALLOWED = new Set(['H1', 'H2', 'H3', 'P', 'B', 'STRONG', 'I', 'EM', 'U', 'BR', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'UL', 'OL', 'LI', 'IMG', 'SPAN', 'DIV']);
-function cropBox(pageNo, box, pad = 0) {
-  const p = state.pages[pageNo - 1];
+function cropBox(pageNo, box, pad = 0, pages = state.pages) {
+  const p = pages[pageNo - 1];
   if (!p || !Array.isArray(box) || box.length !== 4) return null;
   let [y0, x0, y1, x1] = box.map(Number);
   if ([y0, x0, y1, x1].some(n => !isFinite(n)) || y1 <= y0 || x1 <= x0) return null;
@@ -403,7 +637,7 @@ function cropBox(pageNo, box, pad = 0) {
 }
 
 // keep only safe tags; english=true also crops pictures and applies the name/date rules
-function sanitize(html, english) {
+function sanitize(html, english, pages = state.pages) {
   const doc = parse(html);
   const walk = el => {
     for (const ch of [...el.children]) {
@@ -417,7 +651,7 @@ function sanitize(html, english) {
         if (!english) { ch.removeAttribute('src'); ch.removeAttribute('width'); }
         else {
           const kind = ch.dataset.kind || '';
-          const crop = ['emblem', 'photo', 'logo'].includes(kind) && cropBox(+ch.dataset.page || 1, (ch.dataset.box || '').split(',').map(Number));
+          const crop = ['emblem', 'photo', 'logo'].includes(kind) && cropBox(+ch.dataset.page || 1, (ch.dataset.box || '').split(',').map(Number), 0, pages);
           if (!crop) { ch.remove(); continue; }
           ch.setAttribute('src', crop.url);
           ch.setAttribute('width', Math.max(30, Math.min(220, Math.round(crop.fracW * 470))));
@@ -468,8 +702,8 @@ function fontsVfs() {
   return { 'Serif-Regular.ttf': read('#font-r'), 'Serif-Bold.ttf': read('#font-b'), 'Serif-Italic.ttf': read('#font-i'), 'Serif-BoldItalic.ttf': read('#font-bi') };
 }
 
-function htmlForPdf() {
-  const doc = parse($('#preview').innerHTML);
+function htmlForPdf(html = $('#preview').innerHTML) {
+  const doc = parse(html);
   for (const s of doc.querySelectorAll('span')) s.replaceWith(...s.childNodes);
   for (const t of doc.querySelectorAll('table')) {
     const cols = Math.max(...[...t.rows].map(r => [...r.cells].reduce((n, c) => n + (+c.colSpan || 1), 0)), 1);
@@ -486,9 +720,9 @@ function htmlForPdf() {
 }
 
 const FIT = [[12, 1.18, 54], [11.5, 1.15, 48], [11, 1.12, 44], [10.5, 1.1, 40], [10, 1.06, 36]];
-function makeEnglishPdf(level = 0) {
+function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = state.baseName) {
   const [fs, lh, mg] = FIT[level];
-  const content = htmlToPdfmake(htmlForPdf(), {
+  const content = htmlToPdfmake(htmlForPdf(html), {
     removeExtraBlanks: true,
     defaultStyles: {
       h1: { fontSize: fs + 4, bold: true, alignment: 'center', marginTop: 10, marginBottom: 10 },
@@ -505,7 +739,7 @@ function makeEnglishPdf(level = 0) {
   pdfMake.fonts = { Serif: { normal: 'Serif-Regular.ttf', bold: 'Serif-Bold.ttf', italics: 'Serif-Italic.ttf', bolditalics: 'Serif-BoldItalic.ttf' } };
   const def = {
     pageSize: 'A4', pageMargins: [mg + 8, mg, mg + 2, mg],
-    info: { title: state.baseName + ' (English translation)' },
+    info: { title: baseName + ' (English translation)' },
     defaultStyle: { font: 'Serif', fontSize: fs, lineHeight: lh },
     styles: { center: { alignment: 'center' }, right: { alignment: 'right' }, justify: { alignment: 'justify' } },
     content,
@@ -519,47 +753,55 @@ function isA4(w, h) {
   return Math.abs(a - A4[0]) / A4[0] < 0.03 && Math.abs(b - A4[1]) / A4[1] < 0.03;
 }
 
-async function addImagePage(out, page) {
+async function addImagePage(out, page, sourceKind = state.source.kind) {
   const jpg = await out.embedJpg(b64ToBytes(page.dataUrl.split(',')[1]));
   const landscape = page.w > page.h;
   const [W, H] = landscape ? [A4[1], A4[0]] : A4;
-  const m = state.source.kind === 'pdf' ? 0 : 18;
+  const m = sourceKind === 'pdf' ? 0 : 18;
   const s = Math.min((W - 2 * m) / page.w, (H - 2 * m) / page.h);
   const p = out.addPage([W, H]);
   p.drawImage(jpg, { x: (W - page.w * s) / 2, y: (H - page.h * s) / 2, width: page.w * s, height: page.h * s });
 }
 
-async function buildFinalPdf() {
+async function buildFinalPdf(ctx = null) {
+  const pages = ctx ? ctx.pages : state.pages;
+  const source = ctx ? ctx.source : state.source;
+  const baseName = ctx ? ctx.baseName : state.baseName;
+  const html = ctx ? ctx.html : $('#preview').innerHTML;
   const { PDFDocument } = PDFLib;
   const out = await PDFDocument.create();
   // shrink the English a little, if needed, so it takes no more pages than the original
   let en;
   for (let lv = 0; lv < FIT.length; lv++) {
-    en = await PDFDocument.load(await makeEnglishPdf(lv));
-    if (en.getPageCount() <= state.pages.length) break;
+    en = await PDFDocument.load(await makeEnglishPdf(lv, html, baseName));
+    if (en.getPageCount() <= pages.length) break;
   }
   for (const p of await out.copyPages(en, en.getPageIndices())) out.addPage(p);
   // Vietnamese original below the English
   let orig = null;
-  if (state.source.kind === 'pdf') { try { orig = await PDFDocument.load(state.source.bytes, { ignoreEncryption: true }); } catch { orig = null; } }
-  for (let i = 0; i < state.pages.length; i++) {
+  if (source.kind === 'pdf') { try { orig = await PDFDocument.load(source.bytes, { ignoreEncryption: true }); } catch { orig = null; } }
+  for (let i = 0; i < pages.length; i++) {
     const op = orig?.getPage(i);
     if (op && isA4(op.getWidth(), op.getHeight())) {
       try { const [c] = await out.copyPages(orig, [i]); out.addPage(c); continue; } catch {}
     }
-    await addImagePage(out, state.pages[i]);
+    await addImagePage(out, pages[i], source.kind);
   }
-  out.setTitle(state.baseName + ' — English / Vietnamese');
+  out.setTitle(baseName + ' — English / Vietnamese');
   return out.save();
 }
 
 // ---------- UI flow ----------
-function openSettings() { $('#settings').open = true; $('#settings').scrollIntoView({ behavior: 'smooth' }); }
+function openSettings() { $('#settings').open = true; renderModelOrder(); $('#settings').scrollIntoView({ behavior: 'smooth' }); }
 function fail(e) { setPhase('error'); status(e.message, 'err'); console.error(e); $('#go').disabled = false; }
 
 async function onTranslate() {
+  batch.inspectId = null;
+  show('#batch', false);
+  show('#result-batch-bar', false);
+  $('#result-title').textContent = 'English translation';
   $('#go').disabled = true; setPhase('working'); state.log = [];
-  for (const id of ['#review', '#checks', '#result', '#done']) show(id, false);
+  for (const id of ['#review', '#checks', '#result', '#done', '#models-used']) show(id, false);
   try {
     const r = await readDocument();
     state.viHtml = sanitize(r.html, false);
@@ -591,6 +833,7 @@ async function continueAfterQuestions() {
     $('#vi-preview').innerHTML = state.viHtml;
     const nums = numberCheck(textOf(state.viHtml), textOf($('#preview').innerHTML));
     renderChecks(nums, fixInfo);
+    renderModelsUsed();
     show('#result');
     if (nums.length || fixInfo.notDone.length) {
       setPhase('checks'); show('#checks');
@@ -603,8 +846,14 @@ async function continueAfterQuestions() {
   } catch (e) { fail(e); }
 }
 
-function renderChecks(nums, fixInfo) {
+function renderChecks(nums, fixInfo, questions = []) {
   const li = t => `<li>${t}</li>`;
+  $('#unclear-list').innerHTML = questions.map(q => li(
+    `${q.cropUrl ? `<img src="${q.cropUrl}" alt="Unclear area on page ${esc(q.page)}">` : ''}` +
+    `<b>Page ${esc(q.page)}:</b> ${esc(q.question)}` +
+    `<span class="ctx">Read as: “${esc(q.read_as)}”</span>`
+  )).join('');
+  show('#unclear-box', questions.length > 0);
   $('#num-list').innerHTML = nums.map(n => li(n.kind === 'missing'
     ? `The number <b>${esc(n.num)}</b> is in the Vietnamese but not in the English. <span class="ctx">Vietnamese: “…${esc(n.ctx)}…”</span>`
     : `The number <b>${esc(n.num)}</b> is in the English but not in the Vietnamese. <span class="ctx">English: “…${esc(n.ctx)}…”</span>`)).join('');
@@ -614,6 +863,22 @@ function renderChecks(nums, fixInfo) {
   $('#fixed-list').innerHTML = fixInfo.done.map(f => li(`“${esc(f.find)}” → “${esc(f.replace)}” — ${esc(f.reason)}`)).join('');
   show('#fixed-box', fixInfo.done.length > 0);
   state.checks = { nums, fixInfo };
+}
+
+function renderModelsUsed(log = state.log) {
+  const box = $('#models-used');
+  const runs = (log || []).filter(l => l.ok !== false);
+  if (!runs.length) { box.innerHTML = ''; show('#models-used', false); return; }
+  const items = runs.map(l => {
+    const pName = PROVIDERS[l.provider]?.name || l.provider;
+    const alt = l.requested && l.model !== l.requested ? ` <span class="meta">(via ${esc(l.requested)})</span>` : '';
+    const sw = l.skipped?.length
+      ? ` <span class="meta">after ${l.skipped.map(s => `${PROVIDERS[s.provider]?.name || s.provider} ${esc(s.model)}: ${esc(s.why)}`).join('; ')}</span>`
+      : '';
+    return `<li><span class="step-name">${esc(l.step || l.label)}</span><span class="badge ${esc(l.provider)}">${esc(pName)}</span><span class="m-id">${esc(l.model)}</span>${alt}<span class="meta">${l.secs} s</span>${sw}</li>`;
+  }).join('');
+  box.innerHTML = `<h3>AI models used</h3><ul>${items}</ul>`;
+  show('#models-used', true);
 }
 
 async function onMakePdf() {
@@ -636,19 +901,517 @@ async function onMakePdf() {
   finally { $('#go').disabled = false; }
 }
 
+// ---------- Multi-file batch queue ----------
+const batch = { items: [], running: false, stopRequested: false, inspectId: null, nextId: 1 };
+
+function updateBatchCardProgress(job) {
+  const el = $(`#batch-item-${job.id} .b-progress`);
+  if (el) el.textContent = job.progress;
+}
+
+function renderBatch() {
+  const sec = $('#batch');
+  if (!batch.items.length) {
+    sec.hidden = true;
+    $('#batch-list').innerHTML = '';
+    return;
+  }
+  sec.hidden = false;
+  const total = batch.items.length;
+  const doneCount = batch.items.filter(j => j.status === 'done').length;
+  const warnCount = batch.items.filter(j => j.status === 'done' && j.hasWarnings).length;
+  const errCount = batch.items.filter(j => j.status === 'error').length;
+  const waitCount = batch.items.filter(j => j.status === 'queued' || j.status === 'stopped').length;
+
+  $('#batch-title').textContent = `Files (${doneCount} of ${total} completed)`;
+  const parts = [];
+  if (batch.running) parts.push('Translating in order — each file appears below as soon as it is ready.');
+  else if (doneCount === total && total > 0) parts.push('All files are ready.');
+  if (warnCount) parts.push(`${warnCount} with warnings`);
+  if (errCount) parts.push(`${errCount} failed`);
+  if (!batch.running && waitCount) parts.push(`${waitCount} waiting`);
+  $('#batch-summary').textContent = parts.join(' · ');
+
+  const stopBtn = $('#batch-stop');
+  stopBtn.hidden = !batch.running;
+  stopBtn.disabled = batch.stopRequested;
+  stopBtn.textContent = batch.stopRequested ? 'Stopping…' : 'Stop remaining';
+  $('#batch-resume').hidden = batch.running || !waitCount;
+  $('#batch-clear').disabled = batch.running;
+
+  const listEl = $('#batch-list');
+  listEl.innerHTML = '';
+  for (const job of batch.items) {
+    const li = document.createElement('li');
+    li.id = `batch-item-${job.id}`;
+    const cls = ['b-item'];
+    if (job.status === 'working') cls.push('active');
+    else if (job.status === 'done') cls.push(job.hasWarnings ? 'warn' : 'done');
+    else if (job.status === 'error') cls.push('err');
+    li.className = cls.join(' ');
+
+    const top = document.createElement('div');
+    top.className = 'b-top';
+    const pagesHtml = job.pageCount ? `<span class="badge">${job.pageCount} p.</span>` : '';
+    let stBadge = '<span class="badge">Waiting</span>';
+    if (job.status === 'working') stBadge = '<span class="badge gemini">Working…</span>';
+    else if (job.status === 'done') stBadge = job.hasWarnings ? '<span class="badge warn">Ready · check warnings</span>' : '<span class="badge ok">Ready</span>';
+    else if (job.status === 'error') stBadge = '<span class="badge err">Failed</span>';
+    else if (job.status === 'stopped') stBadge = '<span class="badge">Stopped</span>';
+
+    const title = document.createElement('div');
+    title.className = 'b-title';
+    title.innerHTML = `<span class="b-name">${esc(job.displayName)}</span>${pagesHtml}${stBadge}`;
+    top.append(title);
+
+    if (job.status === 'queued') {
+      const rm = document.createElement('button');
+      rm.type = 'button'; rm.className = 'sec b-rm'; rm.textContent = '×';
+      rm.title = 'Remove from queue'; rm.setAttribute('aria-label', `Remove ${job.displayName}`);
+      rm.addEventListener('click', () => {
+        const idx = batch.items.indexOf(job);
+        if (idx >= 0 && job.status === 'queued') { batch.items.splice(idx, 1); renderBatch(); }
+      });
+      top.append(rm);
+    }
+    li.append(top);
+
+    if (job.status === 'working') {
+      const p = document.createElement('p');
+      p.className = 'b-meta b-progress';
+      p.textContent = job.progress || 'Starting…';
+      li.append(p);
+    } else if (job.status === 'done') {
+      if (job.hasWarnings) {
+        const w = [];
+        if (!job.questionsReviewed && job.questions.length) w.push(`${job.questions.length} unclear part(s)`);
+        if (job.checks.nums.length) w.push(`${job.checks.nums.length} number mismatch(es)`);
+        if (job.checks.fixInfo.notDone.length) w.push(`${job.checks.fixInfo.notDone.length} suggested fix(es)`);
+        if (w.length) {
+          const wp = document.createElement('p');
+          wp.className = 'b-meta';
+          wp.textContent = w.join(' · ');
+          li.append(wp);
+        }
+      }
+      const runs = job.log.filter(l => l.ok !== false);
+      if (runs.length) {
+        const keys = [...new Set(runs.map(l => `${PROVIDERS[l.provider]?.name || l.provider} ${l.model}`))];
+        const mp = document.createElement('p');
+        mp.className = 'b-meta';
+        mp.textContent = keys.length === 1
+          ? `AI: ${keys[0]}`
+          : `AI: ${runs.map(l => `${l.step}: ${PROVIDERS[l.provider]?.name || l.provider} ${l.model}`).join(' · ')}`;
+        li.append(mp);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'b-actions';
+      let canShare = false;
+      try { canShare = !!(job.pdfFile && navigator.canShare?.({ files: [job.pdfFile] })); } catch {}
+      if (canShare) {
+        const sh = document.createElement('button');
+        sh.type = 'button'; sh.textContent = 'Share PDF';
+        sh.addEventListener('click', async () => {
+          try { await navigator.share({ files: [job.pdfFile], title: job.pdfFile.name }); }
+          catch (e) { if (e.name !== 'AbortError') status('Sharing did not work here. Use Download instead.', 'warn'); }
+        });
+        actions.append(sh);
+      }
+      const dl = document.createElement('a');
+      dl.className = canShare ? 'btn sec' : 'btn';
+      dl.href = job.pdfUrl; dl.download = job.pdfFile.name; dl.textContent = 'Download';
+      const op = document.createElement('a');
+      op.className = 'btn sec';
+      op.href = job.pdfUrl; op.target = '_blank'; op.rel = 'noopener'; op.textContent = 'Open';
+      const insp = document.createElement('button');
+      insp.type = 'button'; insp.className = 'sec';
+      insp.textContent = job.hasWarnings ? 'Review warnings' : 'View / Edit';
+      insp.addEventListener('click', () => inspectBatchJob(job.id));
+      actions.append(dl, op, insp);
+      li.append(actions);
+    } else if (job.status === 'error' || job.status === 'stopped') {
+      if (job.error) {
+        const ep = document.createElement('p');
+        ep.className = 'b-err';
+        ep.textContent = job.error;
+        li.append(ep);
+      }
+      if (!job.initError) {
+        const actions = document.createElement('div');
+        actions.className = 'b-actions';
+        const rt = document.createElement('button');
+        rt.type = 'button'; rt.className = 'sec'; rt.textContent = 'Retry';
+        rt.addEventListener('click', () => {
+          job.status = 'queued'; job.error = ''; job.progress = '';
+          runBatchQueue();
+        });
+        actions.append(rt);
+        li.append(actions);
+      }
+    }
+    listEl.append(li);
+  }
+}
+
+async function processBatchJob(job) {
+  const setProg = msg => { job.progress = msg; updateBatchCardProgress(job); };
+  job.status = 'working';
+  job.error = '';
+  job.log = [];
+  job.questions = [];
+  job.questionsReviewed = false;
+  job.progress = 'Loading file…';
+  renderBatch();
+
+  const doc = await loadDocumentFiles(job.files, setProg);
+  job.pageCount = doc.pages.length;
+  renderBatch();
+
+  const r = await readDocument(doc.pages, { log: job.log, onProgress: setProg });
+  const viSanitized = sanitize(r.html, false, doc.pages);
+  const viDoc = parse(viSanitized);
+  const validQs = (r.questions || []).filter(q => viDoc.querySelector(`span.q[data-id="${CSS.escape(q.id)}"]`));
+  job.questions = validQs.map(q => {
+    const span = viDoc.querySelector(`span.q[data-id="${CSS.escape(q.id)}"]`);
+    const crop = cropBox(q.page, q.box, 0.3, doc.pages);
+    return { id: q.id, page: q.page, question: q.question, read_as: span ? span.textContent : (q.read_as || ''), cropUrl: crop ? crop.url : null };
+  });
+  for (const s of viDoc.querySelectorAll('span.q')) s.replaceWith(...s.childNodes);
+  job.viHtml = viDoc.body.innerHTML;
+
+  let en = await translateHtml(job.viHtml, { log: job.log, onProgress: setProg });
+  let fixInfo = { done: [], notDone: [] };
+  if ($('#double-check').checked) {
+    const fixes = await reviewHtml(job.viHtml, en, { log: job.log, onProgress: setProg });
+    fixInfo = applyFixes(en, fixes);
+    en = fixInfo.html;
+  }
+  job.enHtml = sanitize(en, true, doc.pages);
+  const nums = numberCheck(textOf(job.viHtml), textOf(job.enHtml));
+  job.checks = { nums, fixInfo };
+  job.hasWarnings = job.questions.length > 0 || nums.length > 0 || fixInfo.notDone.length > 0;
+
+  setProg('Making the PDF…');
+  const bytes = await buildFinalPdf({ pages: doc.pages, source: doc.source, baseName: job.baseName, html: job.enHtml });
+  if (job.pdfUrl) URL.revokeObjectURL(job.pdfUrl);
+  job.pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  job.pdfFile = new File([bytes], `${job.baseName}_VI-EN.pdf`, { type: 'application/pdf' });
+  job.status = 'done';
+  job.progress = '';
+  renderBatch();
+}
+
+async function runBatchQueue() {
+  if (batch.running) return;
+  if (!hasAnyKey()) {
+    openSettings();
+    status('Add a Gemini or OpenRouter API key first (Settings, at the bottom of the page).', 'err');
+    renderBatch();
+    return;
+  }
+  batch.running = true;
+  batch.stopRequested = false;
+  setPhase('working');
+  renderBatch();
+
+  let stoppedByFatal = '';
+  while (!batch.stopRequested) {
+    const job = batch.items.find(j => j.status === 'queued');
+    if (!job) break;
+    const idx = batch.items.indexOf(job) + 1;
+    status(`Translating file ${idx} of ${batch.items.length}: ${job.displayName}…`);
+    try {
+      await processBatchJob(job);
+    } catch (e) {
+      job.status = 'error';
+      job.error = e.message;
+      job.progress = '';
+      console.error(e);
+      renderBatch();
+      if (e.stopBatch) { stoppedByFatal = e.message; break; }
+    }
+  }
+  if (batch.stopRequested) {
+    for (const j of batch.items) if (j.status === 'queued') j.status = 'stopped';
+  }
+  batch.running = false;
+
+  const doneCount = batch.items.filter(j => j.status === 'done').length;
+  const errCount = batch.items.filter(j => j.status === 'error').length;
+  if (stoppedByFatal) {
+    setPhase('error');
+    status(stoppedByFatal, 'err');
+  } else if (doneCount > 0) {
+    setPhase('done');
+    status(errCount ? `Finished: ${doneCount} ready, ${errCount} failed.` : `All ${doneCount} file${doneCount > 1 ? 's' : ''} ready!`, errCount ? 'warn' : 'ok');
+  } else if (errCount > 0) {
+    setPhase('error');
+    status('Could not translate the selected files. See details below.', 'err');
+  } else {
+    setPhase('idle');
+    status('Stopped remaining files.', 'warn');
+  }
+  renderBatch();
+}
+
+function enqueueBatchJobs(jobs) {
+  for (const spec of jobs) {
+    batch.items.push({
+      id: batch.nextId++,
+      files: spec.files,
+      baseName: spec.baseName,
+      displayName: spec.displayName,
+      status: spec.initError ? 'error' : 'queued',
+      progress: '',
+      error: spec.initError || '',
+      pageCount: 0,
+      viHtml: '',
+      enHtml: '',
+      questions: [],
+      questionsReviewed: false,
+      checks: { nums: [], fixInfo: { done: [], notDone: [] } },
+      hasWarnings: false,
+      log: [],
+      pdfUrl: null,
+      pdfFile: null,
+      initError: spec.initError || ''
+    });
+  }
+  show('#done', false);
+  show('#review', false);
+  show('#picked', false);
+  $('#go').disabled = true;
+  renderBatch();
+  $('#batch').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (batch.items.some(j => j.status === 'queued')) runBatchQueue();
+}
+
+function inspectBatchJob(id) {
+  const job = batch.items.find(j => j.id === id);
+  if (!job || job.status !== 'done') return;
+  batch.inspectId = job.id;
+  show('#done', false);
+  show('#review', false);
+  $('#result-title').textContent = `English translation — ${job.baseName}`;
+  show('#result-batch-bar', true);
+  $('#preview').innerHTML = job.enHtml;
+  $('#vi-preview').innerHTML = job.viHtml;
+  renderChecks(job.checks.nums, job.checks.fixInfo, job.questions);
+  renderModelsUsed(job.log);
+  show('#result', true);
+  show('#checks', job.hasWarnings);
+  (job.hasWarnings ? $('#checks') : $('#result')).scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closeBatchInspect() {
+  batch.inspectId = null;
+  show('#result-batch-bar', false);
+  show('#result', false);
+  show('#checks', false);
+  $('#result-title').textContent = 'English translation';
+}
+
+async function remakeBatchJobPdf(job) {
+  const btn1 = $('#result-remake'), btn2 = $('#make-pdf');
+  btn1.disabled = true; btn2.disabled = true;
+  try {
+    if (!batch.running) status(`Updating PDF for ${job.baseName}…`);
+    job.enHtml = $('#preview').innerHTML;
+    const nums = numberCheck(textOf(job.viHtml), textOf(job.enHtml));
+    job.checks = { nums, fixInfo: job.checks.fixInfo };
+    job.questionsReviewed = true;
+    job.hasWarnings = nums.length > 0 || job.checks.fixInfo.notDone.length > 0;
+    const doc = await loadDocumentFiles(job.files, () => {});
+    const bytes = await buildFinalPdf({ pages: doc.pages, source: doc.source, baseName: job.baseName, html: job.enHtml });
+    if (job.pdfUrl) URL.revokeObjectURL(job.pdfUrl);
+    job.pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    job.pdfFile = new File([bytes], `${job.baseName}_VI-EN.pdf`, { type: 'application/pdf' });
+    renderChecks(job.checks.nums, job.checks.fixInfo, job.questions);
+    show('#checks', job.hasWarnings);
+    renderBatch();
+    if (!batch.running) status(`Updated PDF for ${job.baseName}.`, 'ok');
+  } catch (e) {
+    status(`Could not remake PDF for ${job.baseName}: ${e.message}`, 'err');
+    console.error(e);
+  } finally {
+    btn1.disabled = false; btn2.disabled = false;
+  }
+}
+
+// ---------- Settings & model order UI ----------
+let uiChain = [];
+function orderMsg(msg = '') { const el = $('#order-msg'); el.textContent = msg; el.hidden = !msg; }
+
+function paintModelOrder() {
+  const listEl = $('#model-list');
+  listEl.innerHTML = '';
+  uiChain.forEach((m, idx) => {
+    const hasKey = !!providerKey(m.p);
+    const spent = isSpentToday(m);
+    const li = document.createElement('li');
+    li.className = [!m.enabled ? 'off' : '', !hasKey ? 'nokey' : ''].filter(Boolean).join(' ');
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = m.enabled;
+    cb.setAttribute('aria-label', `Enable ${m.id}`);
+    cb.addEventListener('change', () => {
+      const dis = loadDisabled();
+      if (cb.checked) dis.delete(m.key); else dis.add(m.key);
+      saveDisabled(dis);
+      m.enabled = cb.checked;
+      li.classList.toggle('off', !m.enabled);
+    });
+
+    const info = document.createElement('div');
+    info.className = 'm-info';
+    const badges = [`<span class="badge ${esc(m.p)}">${esc(PROVIDERS[m.p].name)}</span>`];
+    if (!m.vision) badges.push('<span class="badge">text only</span>');
+    if (!hasKey) badges.push('<span class="badge">no key</span>');
+    if (spent) badges.push('<span class="badge warn">limit reached today</span>');
+    info.innerHTML = `<span class="m-id">${esc(m.id)}</span>${badges.join('')}`;
+
+    const btns = document.createElement('div');
+    btns.className = 'm-btns';
+    const up = document.createElement('button');
+    up.type = 'button'; up.className = 'sec'; up.dataset.dir = 'up'; up.textContent = '↑'; up.title = 'Move up';
+    up.setAttribute('aria-label', `Move ${m.id} up`);
+    up.disabled = idx === 0;
+    up.addEventListener('click', () => moveModel(idx, -1, 'up'));
+
+    const dn = document.createElement('button');
+    dn.type = 'button'; dn.className = 'sec'; dn.dataset.dir = 'down'; dn.textContent = '↓'; dn.title = 'Move down';
+    dn.setAttribute('aria-label', `Move ${m.id} down`);
+    dn.disabled = idx === uiChain.length - 1;
+    dn.addEventListener('click', () => moveModel(idx, 1, 'down'));
+
+    btns.append(up, dn);
+    if (m.custom) {
+      const rm = document.createElement('button');
+      rm.type = 'button'; rm.className = 'sec'; rm.textContent = '×'; rm.title = 'Remove custom model';
+      rm.setAttribute('aria-label', `Remove ${m.id}`);
+      rm.addEventListener('click', () => removeCustomModel(idx));
+      btns.append(rm);
+    }
+    li.append(cb, info, btns);
+    listEl.append(li);
+  });
+  $('#clear-spent').hidden = !hasAnySpentToday();
+}
+
+async function renderModelOrder(force = false) {
+  if (force) { geminiModelsCache = null; orModelsCache = null; }
+  uiChain = await getCombinedChain({ needGemini: true, needOr: true, force });
+  paintModelOrder();
+}
+
+function moveModel(idx, delta, dir) {
+  const j = idx + delta;
+  if (j < 0 || j >= uiChain.length) return;
+  [uiChain[idx], uiChain[j]] = [uiChain[j], uiChain[idx]];
+  saveOrder(uiChain.map(m => m.key));
+  paintModelOrder();
+  $('#model-list').children[j]?.querySelector(`.m-btns button[data-dir="${dir}"]`)?.focus();
+}
+
+function removeCustomModel(idx) {
+  const [removed] = uiChain.splice(idx, 1);
+  if (!removed) return;
+  const dis = loadDisabled();
+  if (dis.delete(removed.key)) saveDisabled(dis);
+  saveOrder(uiChain.map(m => m.key));
+  paintModelOrder();
+}
+
+async function reorderByProvider(firstProvider) {
+  orderMsg('');
+  if (!uiChain.length) uiChain = await getCombinedChain({ needGemini: true, needOr: true });
+  const a = uiChain.filter(m => m.p === firstProvider);
+  const b = uiChain.filter(m => m.p !== firstProvider);
+  uiChain = [...a, ...b];
+  saveOrder(uiChain.map(m => m.key));
+  paintModelOrder();
+}
+
+async function onAddModel() {
+  orderMsg('');
+  const p = $('#add-provider').value === 'openrouter' ? 'openrouter' : 'gemini';
+  const id = $('#add-model-id').value.trim();
+  if (!id) { orderMsg('Enter a model ID first.'); return; }
+  if (p === 'openrouter' && !isFreeOrId(id)) {
+    orderMsg('Only free OpenRouter models ending in :free (or openrouter/free) are allowed.');
+    return;
+  }
+  if (!uiChain.length) uiChain = await getCombinedChain({ needGemini: true, needOr: true });
+  const key = entryKey(p, id);
+  const existing = uiChain.find(m => m.key === key);
+  if (existing) {
+    const dis = loadDisabled();
+    if (dis.delete(key)) { saveDisabled(dis); existing.enabled = true; paintModelOrder(); orderMsg(`Enabled ${id} in the list.`); }
+    else orderMsg(`${id} is already in the list.`);
+    $('#add-model-id').value = '';
+    return;
+  }
+  const entry = p === 'gemini'
+    ? { ...makeGeminiModel(id), key, enabled: true, custom: true }
+    : { p: 'openrouter', id, vision: true, structured: false, jsonMode: false, reasoning: 'openrouter', key, enabled: true, custom: true };
+  uiChain.push(entry);
+  saveOrder(uiChain.map(m => m.key));
+  paintModelOrder();
+  $('#add-model-id').value = '';
+  orderMsg(`Added ${id} to the list. Use ↑ to move it up.`);
+}
+
 // settings
 $('#api-key').value = store.get('apiKey', '');
 $('#or-key').value = store.get('orKey', '');
-$('#provider').value = providerId();
-$('#model').value = store.get('model', 'gemini-flash-latest');
 $('#my-terms').value = store.get('myTerms', '');
 $('#double-check').checked = store.get('doubleCheck', '1') === '1';
-$('#api-key').addEventListener('change', e => store.set('apiKey', e.target.value.trim()));
-$('#or-key').addEventListener('change', e => store.set('orKey', e.target.value.trim()));
-$('#provider').addEventListener('change', e => store.set('provider', e.target.value));
-$('#model').addEventListener('change', e => store.set('model', e.target.value.trim() || 'gemini-flash-latest'));
+
+function wireKeyInput(sel, p) {
+  const el = $(sel);
+  const handle = async fromChange => {
+    const prev = providerKey(p);
+    const nextVal = el.value.trim();
+    if (nextVal !== prev) {
+      store.set(PROVIDERS[p].keyName, nextVal);
+      clearSpent(p);
+      if (p === 'gemini') geminiModelsCache = null;
+      if (uiChain.length && !fromChange) paintModelOrder();
+    }
+    if (fromChange && $('#settings').open) await renderModelOrder();
+  };
+  el.addEventListener('input', () => handle(false));
+  el.addEventListener('change', () => handle(true));
+}
+wireKeyInput('#api-key', 'gemini');
+wireKeyInput('#or-key', 'openrouter');
+
 $('#my-terms').addEventListener('change', e => store.set('myTerms', e.target.value));
 $('#double-check').addEventListener('change', e => store.set('doubleCheck', e.target.checked ? '1' : '0'));
+$('#settings').addEventListener('toggle', () => { if ($('#settings').open) renderModelOrder(); });
+$('#order-gemini').addEventListener('click', () => reorderByProvider('gemini'));
+$('#order-or').addEventListener('click', () => reorderByProvider('openrouter'));
+$('#order-refresh').addEventListener('click', async () => {
+  orderMsg('Refreshing model list…');
+  await renderModelOrder(true);
+  orderMsg(`Model list refreshed (${uiChain.length} models).`);
+});
+$('#order-reset').addEventListener('click', async () => {
+  orderMsg('');
+  saveOrder(null);
+  store.set('provider', '');
+  store.set('model', '');
+  await renderModelOrder();
+  orderMsg('Model order reset to default.');
+});
+$('#clear-spent').addEventListener('click', async () => {
+  clearSpent();
+  await renderModelOrder();
+  orderMsg('Today\'s limit markers cleared.');
+});
+$('#add-model').addEventListener('click', onAddModel);
+$('#add-model-id').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); onAddModel(); } });
 
 // Personal link: #setup=<key and terms>. The part after # never leaves the phone (GitHub does not receive it).
 // The key is read from the link on EVERY visit and the link is left as it is, so the same link (or a home-screen
@@ -662,34 +1425,105 @@ function readLink() {
     const cfg = JSON.parse(unb64url(m[1]));
     if (cfg.k) { store.set('apiKey', cfg.k); $('#api-key').value = cfg.k; }
     if (cfg.o) { store.set('orKey', cfg.o); $('#or-key').value = cfg.o; }
-    if (cfg.p) { store.set('provider', cfg.p); $('#provider').value = cfg.p; }
+    if (Array.isArray(cfg.m)) saveOrder(cfg.m.filter(s => typeof s === 'string'));
+    else if (cfg.p) store.set('provider', cfg.p);
+    if (Array.isArray(cfg.d)) saveDisabled(new Set(cfg.d.filter(s => typeof s === 'string')));
     if (cfg.t) { store.set('myTerms', cfg.t); $('#my-terms').value = cfg.t; }
     state.fromLink = !!(cfg.k || cfg.o);
+    if ($('#settings').open) renderModelOrder();
   } catch { status('This link is damaged. Ask for a new one.', 'err'); }
 }
 readLink();
 window.addEventListener('hashchange', readLink);
 $('#make-link').addEventListener('click', async () => {
-  const k = $('#api-key').value.trim(), o = $('#or-key').value.trim(), p = $('#provider').value;
-  if (!(p === 'openrouter' ? o : k)) { status(`Paste your ${PROVIDERS[p].name} key first, then make the link.`, 'err'); return; }
-  const url = location.origin + location.pathname + '#setup=' + b64url(JSON.stringify({ k: k || undefined, o: o || undefined, p, t: $('#my-terms').value.trim() || undefined }));
+  const k = $('#api-key').value.trim(), o = $('#or-key').value.trim();
+  if (!k && !o) { status('Paste at least one API key (Gemini or OpenRouter) first, then make the link.', 'err'); return; }
+  const order = loadSavedOrder();
+  const dis = loadDisabled();
+  const payload = {
+    k: k || undefined,
+    o: o || undefined,
+    m: order || undefined,
+    d: dis.size ? [...dis] : undefined,
+    t: $('#my-terms').value.trim() || undefined
+  };
+  const url = location.origin + location.pathname + '#setup=' + b64url(JSON.stringify(payload));
   const box = $('#setup-link'); box.value = url; box.hidden = false; box.select();
   if (navigator.share) { try { await navigator.share({ title: 'Translator', text: 'Translator — tap to open:', url }); return; } catch {} }
   try { await navigator.clipboard.writeText(url); status('Personal link copied. Paste it in Zalo or Messenger to your sister.', 'ok'); }
   catch { status('Copy the link in the box below and send it.', 'warn'); }
 });
-$('#forget-key').addEventListener('click', () => { store.set('apiKey', ''); store.set('orKey', ''); $('#api-key').value = ''; $('#or-key').value = ''; status('The key was removed from this device.', 'ok'); });
-if (!providerKey(providerId())) { $('#settings').open = true; status(`First time here: paste your ${PROVIDERS[providerId()].name} key in Settings at the bottom of the page.`, 'warn'); }
+$('#forget-key').addEventListener('click', () => {
+  store.set('apiKey', ''); store.set('orKey', '');
+  $('#api-key').value = ''; $('#or-key').value = '';
+  geminiModelsCache = null;
+  if ($('#settings').open) renderModelOrder();
+  status('The keys were removed from this device.', 'ok');
+});
+if (!hasAnyKey()) {
+  $('#settings').open = true;
+  renderModelOrder();
+  status('First time here: paste your Gemini or OpenRouter API key in Settings at the bottom of the page.', 'warn');
+}
+
+$('#combine-photos').checked = store.get('combinePhotos', '0') === '1';
+$('#combine-photos').addEventListener('change', e => store.set('combinePhotos', e.target.checked ? '1' : '0'));
+
+async function handlePickedFiles(fileList) {
+  const jobs = planFileJobs(fileList, $('#combine-photos').checked);
+  if (!jobs.length) return;
+  if (jobs.length === 1 && !batch.items.length && !jobs[0].initError) {
+    batch.inspectId = null;
+    show('#batch', false);
+    show('#result-batch-bar', false);
+    $('#result-title').textContent = 'English translation';
+    for (const id of ['#review', '#checks', '#result', '#done', '#models-used']) show(id, false);
+    setPhase('idle');
+    try {
+      await loadFiles(jobs[0].files);
+      // start straight away: nothing else to tap
+      if (state.pages.length && hasAnyKey()) { $('#status').scrollIntoView({ behavior: 'smooth', block: 'center' }); await onTranslate(); }
+    } catch (err) { fail(err); }
+    return;
+  }
+  if (!batch.items.length) {
+    for (const id of ['#review', '#checks', '#result', '#done', '#models-used']) show(id, false);
+  }
+  enqueueBatchJobs(jobs);
+}
+
+$('#batch-stop').addEventListener('click', () => { batch.stopRequested = true; renderBatch(); });
+$('#batch-resume').addEventListener('click', () => {
+  for (const j of batch.items) if (j.status === 'stopped') { j.status = 'queued'; j.error = ''; }
+  runBatchQueue();
+});
+$('#batch-clear').addEventListener('click', () => {
+  if (batch.running) return;
+  for (const j of batch.items) if (j.pdfUrl) URL.revokeObjectURL(j.pdfUrl);
+  batch.items = [];
+  if (batch.inspectId) closeBatchInspect();
+  renderBatch();
+  setPhase('idle');
+  status('');
+});
+$('#result-remake').addEventListener('click', () => {
+  const job = batch.items.find(j => j.id === batch.inspectId);
+  if (job) remakeBatchJobPdf(job);
+});
+$('#result-close').addEventListener('click', closeBatchInspect);
+
+const pickLabel = $('.pick');
+pickLabel.addEventListener('dragover', e => { e.preventDefault(); pickLabel.classList.add('drag'); });
+pickLabel.addEventListener('dragleave', () => pickLabel.classList.remove('drag'));
+pickLabel.addEventListener('drop', async e => {
+  e.preventDefault();
+  pickLabel.classList.remove('drag');
+  if (e.dataTransfer?.files?.length) await handlePickedFiles(e.dataTransfer.files);
+});
 
 $('#file').addEventListener('change', async e => {
-  for (const id of ['#review', '#checks', '#result', '#done']) show(id, false);
-  setPhase('idle');
-  try {
-    await loadFiles(e.target.files);
-    // start straight away: nothing else to tap
-    if (state.pages.length && providerKey(providerId())) { $('#status').scrollIntoView({ behavior: 'smooth', block: 'center' }); await onTranslate(); }
-  } catch (err) { fail(err); }
-  e.target.value = '';   // choosing the same file again starts again
+  await handlePickedFiles(e.target.files);
+  e.target.value = '';   // choosing the same file(s) again starts again
 });
 $('#go').addEventListener('click', onTranslate);
 $('#share-pdf').addEventListener('click', async () => {
@@ -697,9 +1531,19 @@ $('#share-pdf').addEventListener('click', async () => {
   catch (e) { if (e.name !== 'AbortError') status('Sharing did not work here. Use Download instead.', 'warn'); }
 });
 $('#continue').addEventListener('click', continueAfterQuestions);
-$('#make-pdf').addEventListener('click', onMakePdf);
-$('#remake-pdf').addEventListener('click', onMakePdf);
+async function handleMakePdfClick() {
+  if (batch.inspectId) {
+    const job = batch.items.find(j => j.id === batch.inspectId);
+    if (job) { await remakeBatchJobPdf(job); return; }
+  }
+  await onMakePdf();
+}
+$('#make-pdf').addEventListener('click', handleMakePdfClick);
+$('#remake-pdf').addEventListener('click', handleMakePdfClick);
 
 // exposed for automated testing
-Object.assign(window.__app, { state, textOf, loadFiles, sanitize, cleanText, numberCheck, applyFixes, buildFinalPdf, onMakePdf });
+Object.assign(window.__app, {
+  state, batch, textOf, loadFiles, sanitize, cleanText, numberCheck, applyFixes, buildFinalPdf, onMakePdf,
+  planFileJobs, inspectBatchJob, getCombinedChain, isSpentToday, markSpent, clearSpent, renderModelOrder, renderModelsUsed
+});
 }
