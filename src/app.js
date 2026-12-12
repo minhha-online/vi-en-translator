@@ -620,7 +620,7 @@ function applyFixes(enHtml, fixes) {
 }
 
 // ---------- HTML clean-up ----------
-const ALLOWED = new Set(['H1', 'H2', 'H3', 'P', 'B', 'STRONG', 'I', 'EM', 'U', 'BR', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'UL', 'OL', 'LI', 'IMG', 'SPAN', 'DIV']);
+const ALLOWED = new Set(['H1', 'H2', 'H3', 'P', 'B', 'STRONG', 'I', 'EM', 'U', 'BR', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'UL', 'OL', 'LI', 'SPAN', 'DIV']);
 function cropBox(pageNo, box, pad = 0, pages = state.pages) {
   const p = pages[pageNo - 1];
   if (!p || !Array.isArray(box) || box.length !== 4) return null;
@@ -636,28 +636,20 @@ function cropBox(pageNo, box, pad = 0, pages = state.pages) {
   return { url: c.toDataURL('image/jpeg', 0.9), fracW: (x1 - x0) / 1000 };
 }
 
-// keep only safe tags; english=true also crops pictures and applies the name/date rules
-function sanitize(html, english, pages = state.pages) {
+// keep only safe tags (no images); english=true also applies the name/date rules
+function sanitize(html, english) {
   const doc = parse(html);
   const walk = el => {
     for (const ch of [...el.children]) {
       if (!ALLOWED.has(ch.tagName)) {
-        if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT'].includes(ch.tagName)) ch.remove();
+        if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'IMG', 'SVG', 'PICTURE', 'CANVAS'].includes(ch.tagName)) ch.remove();
         else { walk(ch); ch.replaceWith(...ch.childNodes); }
         continue;
       }
-      for (const a of [...ch.attributes]) if (!['class', 'data-id', 'data-page', 'data-box', 'data-kind', 'colspan', 'rowspan', 'src', 'width'].includes(a.name)) ch.removeAttribute(a.name);
-      if (ch.tagName === 'IMG') {
-        if (!english) { ch.removeAttribute('src'); ch.removeAttribute('width'); }
-        else {
-          const kind = ch.dataset.kind || '';
-          const crop = ['emblem', 'photo', 'logo'].includes(kind) && cropBox(+ch.dataset.page || 1, (ch.dataset.box || '').split(',').map(Number), 0, pages);
-          if (!crop) { ch.remove(); continue; }
-          ch.setAttribute('src', crop.url);
-          ch.setAttribute('width', Math.max(30, Math.min(220, Math.round(crop.fracW * 470))));
-        }
-      }
+      for (const a of [...ch.attributes]) if (!['class', 'data-id', 'colspan', 'rowspan'].includes(a.name)) ch.removeAttribute(a.name);
+      const hadMedia = (ch.tagName === 'P' || ch.tagName === 'DIV') && !!ch.querySelector('img,svg,picture,canvas');
       walk(ch);
+      if (hadMedia && !ch.textContent.trim() && !ch.querySelector('table,ul,ol')) ch.remove();
     }
   };
   walk(doc.body);
@@ -731,7 +723,6 @@ function computeTableWidths(table, info = analyzeTable(table)) {
   const isLayout = table.classList.contains('layout');
   const colLen = Array(maxCols).fill(0);
   const colMinWord = Array(maxCols).fill(2);
-  const colHasImg = Array(maxCols).fill(false);
 
   for (let c = 0; c < maxCols; c++) {
     const lens = [];
@@ -739,7 +730,6 @@ function computeTableWidths(table, info = analyzeTable(table)) {
       const slot = grid[r]?.[c];
       if (!slot || !slot.origin || slot.cs !== 1) continue;
       const cell = slot.cell;
-      if (cell.querySelector('img')) colHasImg[c] = true;
       const txt = cell.textContent.replace(/\s+/g, ' ').trim();
       if (!txt) continue;
       lens.push(txt.length);
@@ -756,14 +746,14 @@ function computeTableWidths(table, info = analyzeTable(table)) {
 
   let pcts;
   if (isLayout && maxCols === 2) {
-    const w0 = Math.max(colLen[0], colHasImg[0] ? 18 : 10);
-    const w1 = Math.max(colLen[1], colHasImg[1] ? 18 : 10);
+    const w0 = Math.max(colLen[0], 10);
+    const w1 = Math.max(colLen[1], 10);
     let p0 = (w0 / (w0 + w1)) * 100;
     const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
     p0 = Math.max(minP, Math.min(100 - minP, p0));
     pcts = [p0, 100 - p0];
   } else {
-    const weights = colLen.map((len, c) => Math.max(4, Math.pow(Math.max(len, colMinWord[c], colHasImg[c] ? 14 : 3), 0.72)));
+    const weights = colLen.map((len, c) => Math.max(4, Math.pow(Math.max(len, colMinWord[c], 3), 0.72)));
     const floors = colMinWord.map(mw => Math.min(100 / maxCols, Math.max(6, Math.min(14, mw * 1.15))));
     pcts = Array(maxCols).fill(0);
     const fixed = new Set();
@@ -801,9 +791,12 @@ function computeTableWidths(table, info = analyzeTable(table)) {
 
 function htmlForPdf(html = $('#preview').innerHTML) {
   const doc = parse(html);
+  for (const m of doc.querySelectorAll('img,svg,picture,canvas')) {
+    const p = m.closest('p,div');
+    m.remove();
+    if (p && !p.textContent.trim() && !p.querySelector('table,ul,ol')) p.remove();
+  }
   for (const s of doc.querySelectorAll('span')) s.replaceWith(...s.childNodes);
-  // Keep pages flowing continuously: never force artificial page breaks
-  for (const pb of doc.querySelectorAll('div.page-break')) pb.remove();
   for (const t of doc.querySelectorAll('table')) {
     const info = analyzeTable(t);
     if (!info.maxCols) { t.remove(); continue; }
@@ -827,24 +820,30 @@ function htmlForPdf(html = $('#preview').innerHTML) {
     if (headerRows > 0) cfg.headerRows = headerRows;
     t.setAttribute('data-pdfmake', JSON.stringify(cfg));
   }
-  for (const td of doc.querySelectorAll('td,th')) if (!td.textContent.trim() && !td.querySelector('img')) td.innerHTML = '&nbsp;';
+  for (const pb of [...doc.querySelectorAll('div.page-break')]) {
+    let next = pb.nextElementSibling;
+    while (next && next.matches('div.page-break')) next = next.nextElementSibling;
+    if (next) next.classList.add('pdf-pagebreak-before');
+    pb.remove();
+  }
+  for (const td of doc.querySelectorAll('td,th')) if (!td.textContent.trim()) td.innerHTML = '&nbsp;';
   return doc.body.innerHTML;
 }
 
 const FIT = [
   // Stage 0: normal default (untouched 12pt)
-  { fs: 12, lh: 1.18, mgX: 56, mgY: 50, pGap: 4.5, hGap: 8, cellPadY: 3, tblGap: 5, imgScale: 1 },
+  { fs: 12, lh: 1.18, mgX: 56, mgY: 50, pGap: 4.5, hGap: 8, cellPadY: 3, tblGap: 5 },
   // Stage 1: keep 12pt font unchanged; tighten margins, line-height & spacing first
-  { fs: 12, lh: 1.15, mgX: 48, mgY: 42, pGap: 3.5, hGap: 6, cellPadY: 2.5, tblGap: 4, imgScale: 0.95 },
-  { fs: 12, lh: 1.12, mgX: 42, mgY: 34, pGap: 2.5, hGap: 5, cellPadY: 2, tblGap: 3, imgScale: 0.9 },
-  { fs: 12, lh: 1.08, mgX: 36, mgY: 28, pGap: 2, hGap: 4, cellPadY: 1.5, tblGap: 2.5, imgScale: 0.85 },
+  { fs: 12, lh: 1.15, mgX: 48, mgY: 42, pGap: 3.5, hGap: 6, cellPadY: 2.5, tblGap: 4 },
+  { fs: 12, lh: 1.12, mgX: 42, mgY: 34, pGap: 2.5, hGap: 5, cellPadY: 2, tblGap: 3 },
+  { fs: 12, lh: 1.08, mgX: 36, mgY: 28, pGap: 2, hGap: 4, cellPadY: 1.5, tblGap: 2.5 },
   // Stage 2: only if Stage 1 still overflows or leaves an orphan tail
-  { fs: 11.5, lh: 1.10, mgX: 36, mgY: 28, pGap: 2.5, hGap: 4, cellPadY: 2, tblGap: 3, imgScale: 0.85 },
-  { fs: 11, lh: 1.08, mgX: 34, mgY: 26, pGap: 2, hGap: 4, cellPadY: 1.5, tblGap: 2.5, imgScale: 0.82 },
-  { fs: 10.5, lh: 1.06, mgX: 32, mgY: 24, pGap: 2, hGap: 3.5, cellPadY: 1.5, tblGap: 2, imgScale: 0.8 },
-  { fs: 10, lh: 1.05, mgX: 30, mgY: 24, pGap: 1.5, hGap: 3, cellPadY: 1.5, tblGap: 2, imgScale: 0.78 },
-  { fs: 9.5, lh: 1.04, mgX: 28, mgY: 22, pGap: 1.5, hGap: 3, cellPadY: 1, tblGap: 2, imgScale: 0.75 },
-  { fs: 9, lh: 1.03, mgX: 28, mgY: 22, pGap: 1, hGap: 2.5, cellPadY: 1, tblGap: 1.5, imgScale: 0.72 }
+  { fs: 11.5, lh: 1.10, mgX: 36, mgY: 28, pGap: 2.5, hGap: 4, cellPadY: 2, tblGap: 3 },
+  { fs: 11, lh: 1.08, mgX: 34, mgY: 26, pGap: 2, hGap: 4, cellPadY: 1.5, tblGap: 2.5 },
+  { fs: 10.5, lh: 1.06, mgX: 32, mgY: 24, pGap: 2, hGap: 3.5, cellPadY: 1.5, tblGap: 2 },
+  { fs: 10, lh: 1.05, mgX: 30, mgY: 24, pGap: 1.5, hGap: 3, cellPadY: 1.5, tblGap: 2 },
+  { fs: 9.5, lh: 1.04, mgX: 28, mgY: 22, pGap: 1.5, hGap: 3, cellPadY: 1, tblGap: 2 },
+  { fs: 9, lh: 1.03, mgX: 28, mgY: 22, pGap: 1, hGap: 2.5, cellPadY: 1, tblGap: 1.5 }
 ];
 
 function nodeText(n) {
@@ -856,6 +855,15 @@ function nodeText(n) {
   if (Array.isArray(n.stack)) return n.stack.map(nodeText).join('\n');
   if (n.table?.body) return n.table.body.map(r => r.map(nodeText).join(' ')).join('\n');
   return '';
+}
+
+const hasStyle = (n, s) => (Array.isArray(n?.style) ? n.style.includes(s) : n?.style === s);
+const alignOf = n => (hasStyle(n, 'right') ? 'right' : hasStyle(n, 'center') ? 'center' : (n?.alignment || ''));
+function takeBreak(n) {
+  if (!hasStyle(n, 'pdf-pagebreak-before')) return false;
+  if (Array.isArray(n.style)) n.style = n.style.filter(s => s !== 'pdf-pagebreak-before');
+  else delete n.style;
+  return true;
 }
 
 function isHeadingNode(n) {
@@ -873,16 +881,18 @@ function isHeadingNode(n) {
 
 function tunePdfNodes(nodes, fit) {
   const cellGap = Math.max(1, +(fit.pGap * 0.45).toFixed(1));
-  const fixNode = n => {
+  const fixNode = (n, stripBreak = false) => {
     if (!n || typeof n !== 'object') return;
-    if (n.image && n.width) n.width = Math.max(24, Math.round(n.width * fit.imgScale));
+    if (Array.isArray(n)) { for (const ch of n) fixNode(ch, stripBreak); return; }
+    if (stripBreak) takeBreak(n);
     if (n.table?.body) {
       for (const row of n.table.body) {
         for (const cell of row) {
           if (!cell || typeof cell !== 'object') continue;
+          takeBreak(cell);
           const list = Array.isArray(cell.stack) ? cell.stack : [cell];
           list.forEach((ch, idx) => {
-            fixNode(ch);
+            fixNode(ch, true);
             if (ch && typeof ch === 'object' && ch.nodeName === 'P') {
               ch.margin = [0, 0, 0, idx === list.length - 1 ? 0 : cellGap];
             } else if (idx === list.length - 1 && ch && typeof ch === 'object' && Array.isArray(ch.margin)) {
@@ -892,7 +902,9 @@ function tunePdfNodes(nodes, fit) {
         }
       }
     }
-    if (Array.isArray(n.stack)) for (const ch of n.stack) fixNode(ch);
+    for (const k of ['stack', 'ul', 'ol', 'columns', 'text']) {
+      if (Array.isArray(n[k])) fixNode(n[k], true);
+    }
   };
 
   for (const n of nodes) fixNode(n);
@@ -900,27 +912,34 @@ function tunePdfNodes(nodes, fit) {
   const out = [];
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
-    if (Array.isArray(n.style) && n.style.includes('layout') && n.table?.body?.length <= 4 && nodeText(n).length <= 700) {
-      out.push({ stack: [n], unbreakable: true });
+    if (hasStyle(n, 'layout') && n.table?.body?.length <= 4 && nodeText(n).length <= 700) {
+      const brk = takeBreak(n);
+      out.push({ stack: [n], unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
       continue;
     }
     if (!n.table && n.nodeName === 'P' && /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i.test(nodeText(n))) {
+      const align = alignOf(n);
       const pre = [];
-      for (let b = 0; b < 2 && out.length; b++) {
-        const prev = out[out.length - 1];
-        if (!prev || prev.nodeName !== 'P' || prev.unbreakable || nodeText(prev).trim().length > 120) break;
-        pre.unshift(out.pop());
+      if (!hasStyle(n, 'pdf-pagebreak-before')) {
+        for (let b = 0; b < 2 && out.length; b++) {
+          const prev = out[out.length - 1];
+          if (!prev || prev.nodeName !== 'P' || prev.unbreakable || nodeText(prev).trim().length > 120 || alignOf(prev) !== align) break;
+          pre.unshift(out.pop());
+          if (hasStyle(prev, 'pdf-pagebreak-before')) break;
+        }
       }
       const post = [];
       for (let f = 1; f <= 2 && i + f < nodes.length; f++) {
         const nxt = nodes[i + f];
-        if (!nxt || nxt.nodeName !== 'P' || nodeText(nxt).trim().length > 100) break;
+        if (!nxt || nxt.nodeName !== 'P' || nodeText(nxt).trim().length > 100 || hasStyle(nxt, 'pdf-pagebreak-before') || alignOf(nxt) !== align) break;
+        if (isHeadingNode(nxt) && nodes[i + f + 1]?.table) break;
         post.push(nxt);
       }
       const group = [...pre, n, ...post];
       const totalLen = group.reduce((s, x) => s + nodeText(x).length, 0);
       if (totalLen <= 400) {
-        out.push({ stack: group, unbreakable: true });
+        const brk = takeBreak(group[0]);
+        out.push({ stack: group, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
         i += post.length;
       } else {
         out.push(...pre, n);
@@ -949,8 +968,7 @@ function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = st
       th: { bold: true, fillColor: '#f2f2f2', alignment: 'center', margin: [0, 0, 0, 0] },
       ul: { margin: [0, 0, 0, fit.pGap], marginLeft: 6 },
       ol: { margin: [0, 0, 0, fit.pGap], marginLeft: 6 },
-      table: { margin: [0, 0, 0, fit.tblGap] },
-      img: { alignment: 'center', margin: [0, 0, 0, fit.pGap] }
+      table: { margin: [0, 0, 0, fit.tblGap] }
     }
   });
   const content = tunePdfNodes(raw, fit);
@@ -977,7 +995,7 @@ function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = st
   pdfMake.vfs = fontsVfs();
   pdfMake.fonts = { Serif: { normal: 'Serif-Regular.ttf', bold: 'Serif-Bold.ttf', italics: 'Serif-Italic.ttf', bolditalics: 'Serif-BoldItalic.ttf' } };
   pdfMake.tableLayouts = tableLayouts;
-  let endPos = null;
+  let endPos = null, lastPageExplicit = false;
   const def = {
     pageSize: 'A4',
     pageMargins: [fit.mgX + 4, fit.mgY, fit.mgX, fit.mgY],
@@ -986,14 +1004,20 @@ function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = st
     styles: { center: { alignment: 'center' }, right: { alignment: 'right' }, justify: { alignment: 'justify' } },
     content,
     pageBreakBefore: (n, following, nextPage, prev) => {
+      const curPage = n.startPosition?.pageNumber;
+      const prevSamePage = prev.some(x => x.startPosition?.pageNumber === curPage);
       if (n.id === '__end__') {
-        if (n.startPosition) endPos = n.startPosition;
+        if (n.startPosition) {
+          endPos = n.startPosition;
+          lastPageExplicit = prev.some(x => hasStyle(x, 'pdf-pagebreak-before') && x.startPosition?.pageNumber === curPage);
+        }
         return false;
       }
+      if (hasStyle(n, 'pdf-pagebreak-before') && prevSamePage) return true;
       if (
-        Array.isArray(n.style) && n.style.includes('__heading') &&
-        prev.length > 0 &&
-        following.every(x => x.id === '__end__') &&
+        hasStyle(n, '__heading') &&
+        prevSamePage &&
+        !following.some(x => x.id !== '__end__' && !x.table && !hasStyle(x, 'html-th')) &&
         nextPage.some(x => x.id !== '__end__')
       ) {
         return true;
@@ -1010,6 +1034,7 @@ function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = st
           bytes,
           pageCount: endPos?.pageNumber || 1,
           lastPageRatio: endPos ? endPos.verticalRatio : 1,
+          lastPageExplicit,
           level,
           fontSize: fit.fs
         });
@@ -1042,7 +1067,7 @@ async function buildFinalPdf(ctx = null) {
   const out = await PDFDocument.create();
 
   const origPages = Math.max(1, pages.length);
-  const isOrphanTail = r => r.pageCount > 1 && r.lastPageRatio < 0.16;
+  const isOrphanTail = r => r.pageCount > 1 && !r.lastPageExplicit && r.lastPageRatio < 0.16;
   const tryLevel = async lv => {
     const r = await makeEnglishPdf(lv, html, baseName, { withMeta: true });
     const pdf = await PDFDocument.load(r.bytes);
@@ -1358,7 +1383,7 @@ async function processBatchJob(job) {
   renderBatch();
 
   const r = await readDocument(doc.pages, { log: job.log, onProgress: setProg });
-  const viSanitized = sanitize(r.html, false, doc.pages);
+  const viSanitized = sanitize(r.html, false);
   const viDoc = parse(viSanitized);
   const validQs = (r.questions || []).filter(q => viDoc.querySelector(`span.q[data-id="${CSS.escape(q.id)}"]`));
   job.questions = validQs.map(q => {
@@ -1376,7 +1401,7 @@ async function processBatchJob(job) {
     fixInfo = applyFixes(en, fixes);
     en = fixInfo.html;
   }
-  job.enHtml = sanitize(en, true, doc.pages);
+  job.enHtml = sanitize(en, true);
   const nums = numberCheck(textOf(job.viHtml), textOf(job.enHtml));
   job.checks = { nums, fixInfo };
   job.hasWarnings = job.questions.length > 0 || nums.length > 0 || fixInfo.notDone.length > 0;

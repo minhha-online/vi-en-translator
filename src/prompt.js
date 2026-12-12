@@ -5,12 +5,14 @@
 // The glossary lives in glossary.js.
 
 const STRUCTURE_RULES = `HTML FORMAT
-- Allowed tags only: h1, h2, h3, p, b, i, u, br, table, tr, td, th, ul, ol, li, img, span, div.
+- Allowed tags only: h1, h2, h3, p, b, i, u, br, table, tr, td, th, ul, ol, li, span, div.
 - Main document title (e.g. "GIẤY CHỨNG NHẬN KẾT HÔN", "QUYẾT ĐỊNH") as <h1>. Section headings as <h2>/<h3> or <p><b>...</b></p>. Keep bold/italic/underline as in the original.
 - Alignment with class: class="center", class="right" or class="justify". Body paragraphs of letters/decisions use class="justify".
 - Use <table class="layout"><tr><td>...</td><td>...</td></tr></table> ONLY for true side-by-side blocks (agency name on the left and national motto on the right; two independent side-by-side columns like Wife and Husband; recipients list on the left and signature block on the right), keeping left/right order with paragraphs inside cells. Do NOT use a table for ordinary "Label: Value" lines or normal paragraphs — write "Label: Value" as a single <p> (e.g. <p><b>Họ và tên:</b> NGUYỄN VĂN A</p>).
 - Real bordered tables with visible grid lines go in <table class="grid"> with <thead><tr><th>...</th></tr></thead> and <tbody>. Preserve the exact column and row structure of the original: never split a single field, number, or sentence into extra rows or columns, and never break one continuous multi-page table into separate tables. Use colspan/rowspan only when cells are actually merged. Keep empty rows/columns of a blank form table (one empty row is enough).
-- Never insert <div class="page-break"></div> or artificial page breaks. Transcribe all pages as ONE continuous document in reading order. When a paragraph, list, or table continues across a physical page boundary, merge it seamlessly into the same paragraph, list, or table (and do not repeat a table header that was only repeated for page continuation).
+- Page breaks (<div class="page-break"></div>):
+  - MUST insert <div class="page-break"></div> between two physical pages whenever the new page starts a distinct side or section of the original: the back side of a certificate/card/form (e.g. "PHẦN GHI CHÚ CÁC THAY ĐỔI SAU NÀY" on page 2 of a Marriage/Birth Certificate, back of CCCD/ID/Land Certificate), a new form, appendix ("Phụ lục"), attachment, separate document, or a new standalone titled section after the previous page ended with a signature/seal block.
+  - Do NOT insert <div class="page-break"></div> when the same sentence, paragraph, numbered list, or single bordered table simply continues across a physical page boundary — merge it seamlessly into the same paragraph, list, or table (and do not repeat a table header that was only repeated for page continuation).
 - No CSS, no style attributes, no markdown, no comments.`;
 
 const READ_PROMPT = `You are an expert reader of Vietnamese official, administrative and business documents.
@@ -25,8 +27,8 @@ SIGNATURES, SEALS, MARKS
 - A seal that is NOT part of a signature block (a company seal in a corner, a seal across page edges): leave it out.
 - Leave out: scanner-app watermarks (e.g. "Được quét bằng CamScanner", "Scanned with CamScanner"), small handwritten initials or ticks next to text, page decoration, security patterns, holograms, page numbers.
 
-IMAGES TO KEEP
-- For the national emblem, portrait photos of people and printed logos, insert <img data-page="P" data-box="ymin,xmin,ymax,xmax" data-kind="emblem|photo|logo"> where they appear; the box uses integers 0–1000 relative to that page image. Never use <img> for seals, stamps, signatures or QR codes.
+IMAGES
+- Leave out all images, photos, portraits, national emblems, logos, icons, illustrations, diagrams and QR codes. Never insert <img> tags, image placeholders (such as "[Photo]" or "[Logo]"), or empty table cells/columns just for an omitted image. If an image contains printed text (e.g. a company name or caption), transcribe only the text.
 
 UNCLEAR TEXT
 - If you are NOT fully sure of some text (blurred, faded, handwritten, covered by a seal, cut off), still write your best reading wrapped as <span class="q" data-id="qN">best reading</span> and add an entry to "questions": id (same qN), page (1-based), box (ymin,xmin,ymax,xmax 0–1000 around the area), read_as (your reading), question (one short sentence in English for the user).
@@ -39,7 +41,7 @@ ${STRUCTURE_RULES}
 Return JSON only, matching the schema.`;
 
 const TRANSLATE_PROMPT = `You are a professional sworn translator of Vietnamese official, administrative and business documents into English.
-You receive the exact Vietnamese transcription of one document as HTML. Return the complete English translation as HTML with EXACTLY the same tags, attributes and order: translate only the text between tags. Keep every <img ...>, every <span class="q" data-id="..."> (translate its content), every class, and the final <div class="end"></div>.
+You receive the exact Vietnamese transcription of one document as HTML. Return the complete English translation as HTML with EXACTLY the same tags, attributes and order: translate only the text between tags. Keep every <div class="page-break"></div>, every <span class="q" data-id="..."> (translate its content), every class, and the final <div class="end"></div>.
 
 ACCURACY
 - Translate everything; do not summarise, skip, explain or add. Copy every number exactly (IDs, document numbers, codes, phone numbers, amounts, percentages).

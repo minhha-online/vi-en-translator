@@ -32,7 +32,7 @@ The key is never in this repository; it is stored only in each browser that uses
 3. **Double-check**: a second AI pass compares source and translation and fixes omissions or wrong terms; every change is listed.
 4. **Rules done by code, not AI**: names and places without accents, dates written as "22 March 1997", and a check that **every number** in the Vietnamese (ID numbers, dates, amounts) appears in the English.
 
-Signatures and seals are written as title, "(Signed and sealed)" or "(Signed)", and name. The national emblem, photos and logos are kept.
+Signatures and seals are written as title, "(Signed and sealed)" or "(Signed)", and name. Embedded images (emblems, photos, logos) are omitted from the English translation; they remain in the original Vietnamese pages attached after it.
 
 ## AI services and model order (Gemini + OpenRouter)
 
