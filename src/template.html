@@ -20,7 +20,7 @@ section,details{background:var(--card);border:1px solid var(--line);border-radiu
 summary{cursor:pointer;font-weight:600;min-height:28px}
 h2{font-size:18px;margin:0 0 10px}
 label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
-input[type=text],input[type=password],textarea{width:100%;font:16px/1.4 inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
+select,input[type=text],input[type=password],textarea{width:100%;font:16px/1.4 inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
 textarea{min-height:120px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
 button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 20px;border-radius:12px;border:0;background:var(--acc);color:var(--acc-ink);font:600 16px/1 inherit;cursor:pointer;text-decoration:none}
 button.sec,.btn.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
@@ -124,13 +124,17 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 </section>
 
 <details id="settings">
-  <summary>Settings — Gemini key, model, my terms</summary>
+  <summary>Settings — AI service, keys, my terms</summary>
+  <label for="provider">AI service</label>
+  <select id="provider"><option value="gemini">Google Gemini (free key)</option><option value="openrouter">OpenRouter (free models only)</option></select>
   <label for="api-key">Free Gemini API key (from aistudio.google.com → Get API key). Saved only in this browser.</label>
   <input id="api-key" type="password" autocomplete="off" placeholder="AIza…">
   <label for="model">Model</label>
   <input id="model" type="text" list="models" value="gemini-flash-latest">
   <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
-  <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
+  <p class="hint">Keep <b>gemini-flash-latest</b> (free). The page moves to the next free Gemini model by itself when one is used up.</p>
+  <label for="or-key">OpenRouter API key (from openrouter.ai → Keys). Only free models are used, so it costs nothing.</label>
+  <input id="or-key" type="password" autocomplete="off" placeholder="sk-or-…">
   <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
   <div class="share">
     <h3>Personal link for your sister (or another device)</h3>

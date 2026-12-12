@@ -34,6 +34,15 @@ The key is never in this repository; it is stored only in each browser that uses
 
 Signatures and seals are written as title, "(Signed and sealed)" or "(Signed)", and name. The national emblem, photos and logos are kept.
 
+## AI service: Gemini or OpenRouter
+
+Settings → **AI service** chooses which one is used:
+
+- **Google Gemini** with a free key from aistudio.google.com.
+- **OpenRouter** with a key from openrouter.ai. Only **free** models are used, so it costs nothing. The page reads OpenRouter's model list and prefers the free models that read Vietnamese scans best in our tests (meta/muse-ember, google/gemma-4-31b), moving to the next one if a model is busy or fails. OpenRouter's free limit is per account (about 50 requests a day without credits) and resets at 00:00 UTC (07:00 in Vietnam).
+
+The personal link carries both keys and the chosen service.
+
 ## Free limits
 
 Google's free tier allows about 20 requests per day **per model**; one document uses 3. The page automatically moves to the next free Gemini Flash model when one is used up, which gives roughly 20–25 documents a day. Limits reset at midnight US Pacific time (about 14:00–15:00 in Vietnam). On the free tier Google may use the content to improve its products.

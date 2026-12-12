@@ -20,7 +20,7 @@ section,details{background:var(--card);border:1px solid var(--line);border-radiu
 summary{cursor:pointer;font-weight:600;min-height:28px}
 h2{font-size:18px;margin:0 0 10px}
 label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
-input[type=text],input[type=password],textarea{width:100%;font:16px/1.4 inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
+select,input[type=text],input[type=password],textarea{width:100%;font:16px/1.4 inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
 textarea{min-height:120px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
 button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 20px;border-radius:12px;border:0;background:var(--acc);color:var(--acc-ink);font:600 16px/1 inherit;cursor:pointer;text-decoration:none}
 button.sec,.btn.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
@@ -124,13 +124,17 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 </section>
 
 <details id="settings">
-  <summary>Settings — Gemini key, model, my terms</summary>
+  <summary>Settings — AI service, keys, my terms</summary>
+  <label for="provider">AI service</label>
+  <select id="provider"><option value="gemini">Google Gemini (free key)</option><option value="openrouter">OpenRouter (free models only)</option></select>
   <label for="api-key">Free Gemini API key (from aistudio.google.com → Get API key). Saved only in this browser.</label>
   <input id="api-key" type="password" autocomplete="off" placeholder="AIza…">
   <label for="model">Model</label>
   <input id="model" type="text" list="models" value="gemini-flash-latest">
   <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-3.8-flash"><option value="gemini-3.5-flash"><option value="gemini-flash-lite-latest"></datalist>
-  <p class="hint">Keep <b>gemini-flash-latest</b> (free). Only switch if Google says the free limit is used up.</p>
+  <p class="hint">Keep <b>gemini-flash-latest</b> (free). The page moves to the next free Gemini model by itself when one is used up.</p>
+  <label for="or-key">OpenRouter API key (from openrouter.ai → Keys). Only free models are used, so it costs nothing.</label>
+  <input id="or-key" type="password" autocomplete="off" placeholder="sk-or-…">
   <label class="check"><input id="double-check" type="checkbox" checked> Double-check every translation with a second AI review (recommended, about 30 s more)</label>
   <div class="share">
     <h3>Personal link for your sister (or another device)</h3>
@@ -428,7 +432,6 @@ const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} }
 };
-const API = 'https://generativelanguage.googleapis.com/v1beta/openai/';
 const MAX_SIDE = 2000;           // pixels of the long side of each page image sent to the AI
 const A4 = [595.28, 841.89];
 
@@ -627,23 +630,61 @@ function renderThumbs() {
 // ---------- AI calls ----------
 const END_RE = /<div class=["']?end["']?>\s*<\/div>\s*$/i;
 
-// Free models, newest first. Google's model list is read once per visit, so new models are picked up
+// ---------- AI providers ----------
+// Both Google Gemini and OpenRouter speak the same "chat completions" format; Settings chooses which one is used.
+const PROVIDERS = {
+  gemini: { name: 'Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai/', keyName: 'apiKey' },
+  openrouter: { name: 'OpenRouter', base: 'https://openrouter.ai/api/v1/', keyName: 'orKey' }
+};
+const providerId = () => (store.get('provider', 'gemini') === 'openrouter' ? 'openrouter' : 'gemini');
+const providerKey = id => store.get(PROVIDERS[id].keyName, '').trim();
+
+// Gemini: free Flash models, newest first. The model list is read once per visit, so new models are used
 // automatically and retired ones are skipped. Each model has its own free daily limit.
-let modelChain = null;
-async function getModelChain(key) {
-  if (modelChain) return modelChain;
+let geminiChain = null;
+async function getGeminiChain(key) {
+  if (geminiChain) return geminiChain;
   const chosen = store.get('model', 'gemini-flash-latest').trim() || 'gemini-flash-latest';
   let found = [];
   try {
-    const r = await fetch(API + 'models', { headers: { Authorization: 'Bearer ' + key } });
+    const r = await fetch(PROVIDERS.gemini.base + 'models', { headers: { Authorization: 'Bearer ' + key } });
     if (r.ok) found = ((await r.json()).data || []).map(m => String(m.id).replace(/^models\//, ''));
   } catch {}
   const ver = id => parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)-flash$/) || [])[1] || 0);
   const flash = found.filter(id => ver(id) > 0).sort((a, b) => ver(b) - ver(a));
   const lite = found.includes('gemini-flash-lite-latest') || !found.length ? ['gemini-flash-lite-latest'] : [];
-  modelChain = [...new Set([chosen, 'gemini-flash-latest', ...(found.length ? flash : ['gemini-3.8-flash', 'gemini-3.5-flash']), ...lite])];
-  return modelChain;
+  geminiChain = [...new Set([chosen, 'gemini-flash-latest', ...(found.length ? flash : ['gemini-3.8-flash', 'gemini-3.5-flash']), ...lite])]
+    .map(id => ({ id, structured: true, reasoning: 'effort' }));
+  return geminiChain;
 }
+
+// OpenRouter: FREE models only, ranked by how well they read Vietnamese scans in our tests.
+// Reading (step 1) needs a model that accepts images.
+let orModels = null;
+const OR_RANK = [/muse-ember/, /gemma-4-31b/, /gemma/, /nemotron.*ultra/, /nemotron.*super/, /nemotron/, /qwen/, /llama/, /mistral/, /deepseek/];
+async function getOpenRouterChain(vision) {
+  if (!orModels) {
+    let list = [];
+    try { const r = await fetch(PROVIDERS.openrouter.base + 'models'); if (r.ok) list = (await r.json()).data || []; } catch {}
+    orModels = list.filter(m => {
+      const p = m.pricing || {};
+      const free = String(m.id).endsWith(':free') || (+p.prompt === 0 && +p.completion === 0 && +(p.request || 0) === 0);
+      return free && !/lyria|toolcall|embed|tts|audio|1\.7b|\b[1-4]b\b/i.test(m.id) && (m.context_length || 0) >= 32000 && m.id !== 'openrouter/free';
+    }).map(m => {
+      const sp = m.supported_parameters || [];
+      return {
+        id: m.id, vision: (m.architecture?.input_modalities || []).includes('image'),
+        structured: sp.includes('structured_outputs'), jsonMode: sp.includes('response_format'),
+        reasoning: sp.includes('reasoning') ? 'openrouter' : null
+      };
+    });
+    const rank = id => { const i = OR_RANK.findIndex(r => r.test(id)); return i < 0 ? 99 : i; };
+    orModels.sort((a, b) => rank(a.id) - rank(b.id));
+    orModels.push({ id: 'openrouter/free', vision: true, structured: true, reasoning: 'openrouter' });   // OpenRouter's own picker, last
+  }
+  return orModels.filter(m => !vision || m.vision);
+}
+
 // Google resets free daily limits at midnight US Pacific time
 const quotaDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 function spentToday() {
@@ -653,66 +694,80 @@ function markSpent(model) {
   let o = {}; try { o = JSON.parse(store.get('spent', '{}')); } catch {}
   o[model] = quotaDay(); store.set('spent', JSON.stringify(o));
 }
-const LIMIT_MSG = 'Today\'s free Gemini limit is used up on all free models. It resets every day at midnight US Pacific time (about 14:00–15:00 Vietnam time). You can also make a second free key with another Google account and paste it in Settings.';
+const LIMIT_MSG = {
+  gemini: 'Today\'s free Gemini limit is used up on all free models. It resets every day at midnight US Pacific time (about 14:00–15:00 Vietnam time). You can switch to OpenRouter in Settings, or add a second free Gemini key from another Google account.',
+  openrouter: 'Today\'s free OpenRouter limit is used up. It resets every day at 00:00 UTC (07:00 Vietnam time). You can switch to Gemini in Settings.'
+};
 
-async function askAI({ label, system, content, schema, needsEnd = false, effort = 'medium' }) {
-  const key = store.get('apiKey', '').trim();
-  if (!key) { openSettings(); throw new Error('Add your free Gemini API key first (Settings).'); }
-  const chain = await getModelChain(key);
-  const spent = spentToday();
-  const models = chain.filter(m => !spent.has(m));
-  if (!models.length) throw new Error(LIMIT_MSG);
-  const body = {
-    messages: [{ role: 'system', content: system }, { role: 'user', content }],
-    response_format: { type: 'json_schema', json_schema: { name: 'result', schema } },
-    reasoning_effort: effort,
-    temperature: 0.1
-  };
+// pull the JSON object out of an answer (some free models add text around it)
+function extractJson(text) {
+  text = (text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try { return JSON.parse(text); } catch {}
+  const i = text.indexOf('{'), j = text.lastIndexOf('}');
+  if (i >= 0 && j > i) return JSON.parse(text.slice(i, j + 1));
+  throw new Error('no JSON in answer');
+}
+
+async function askAI({ label, system, content, schema, needsEnd = false, effort = 'medium', vision = false }) {
+  const pid = providerId(), P = PROVIDERS[pid], key = providerKey(pid);
+  if (!key) { openSettings(); throw new Error(`Add your ${P.name} API key first (Settings, at the bottom of the page).`); }
+  let models = pid === 'gemini' ? await getGeminiChain(key) : await getOpenRouterChain(vision);
+  if (pid === 'gemini') { const spent = spentToday(); models = models.filter(m => !spent.has(m.id)); }
+  if (!models.length) throw new Error(pid === 'gemini' ? LIMIT_MSG.gemini : 'No free OpenRouter model that can do this step is available right now. Try again later or switch to Gemini in Settings.');
+  const schemaNote = `\n\nAnswer with ONE JSON object only (no other text), following this JSON schema:\n${JSON.stringify(schema)}`;
   const started = Date.now();
   let note = '';
   const tick = setInterval(() => status(`${label}… ${Math.round((Date.now() - started) / 1000)} s${note}`), 1000);
   let mi = 0, busy = 0, bad = 0, net = 0, sawDaily = false;
-  const next = why => { mi++; busy = 0; note = models[mi] ? ` (${why}; switching to ${models[mi]})` : ''; };
+  const next = why => { mi++; busy = 0; bad = 0; note = models[mi] ? ` (${why}; switching to ${models[mi].id})` : ''; };
   try {
     while (true) {
-      const model = models[mi];
-      if (!model) throw new Error(sawDaily ? LIMIT_MSG : 'Google\'s free models are overloaded right now. Please try again in a few minutes.');
+      const m = models[mi];
+      if (!m) throw new Error(sawDaily ? LIMIT_MSG[pid] : `The free ${P.name} models are busy right now or could not do this step. Please try again in a few minutes${pid === 'gemini' ? ', or switch to OpenRouter in Settings' : ', or switch to Gemini in Settings'}.`);
+      const body = { model: m.id, messages: [{ role: 'system', content: system + (m.structured ? '' : schemaNote) }, { role: 'user', content }], temperature: 0.1 };
+      if (m.structured) body.response_format = { type: 'json_schema', json_schema: { name: 'result', strict: false, schema } };
+      else if (m.jsonMode) body.response_format = { type: 'json_object' };
+      if (m.reasoning === 'effort') body.reasoning_effort = effort;
+      if (m.reasoning === 'openrouter') body.reasoning = { effort, exclude: true };
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key };
+      if (pid === 'openrouter') headers['X-Title'] = 'VI-EN document translator';
       let res;
-      try {
-        res = await fetch(API + 'chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-          body: JSON.stringify({ model, ...body })
-        });
-      } catch {
+      try { res = await fetch(P.base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify(body) }); }
+      catch {
         if (++net < 5) { note = ` (connection problem, retrying ${net + 1}/5)`; await sleep(5000 * net); continue; }
-        throw new Error('Could not reach Google. Check your internet connection and try again.');
+        throw new Error(`Could not reach ${P.name}. Check your internet connection and try again.`);
       }
       if (res.ok) {
-        const data = await res.json();
+        let data;
+        try { data = await res.json(); } catch { data = {}; }
         const choice = data.choices?.[0] || {};
-        state.log.push({ label, model, secs: Math.round((Date.now() - started) / 1000), finish: choice.finish_reason, usage: data.usage });
+        state.log.push({ label, provider: pid, model: data.model || m.id, secs: Math.round((Date.now() - started) / 1000), finish: choice.finish_reason, usage: data.usage });
         try {
-          if (choice.finish_reason && choice.finish_reason !== 'stop') throw new Error('stopped: ' + choice.finish_reason);
-          const text = (choice.message?.content || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
-          const obj = JSON.parse(text);
+          if (data.error) throw new Error(data.error.message || 'provider error');
+          if (choice.finish_reason && !['stop', 'STOP', 'end_turn'].includes(choice.finish_reason)) throw new Error('stopped: ' + choice.finish_reason);
+          const obj = extractJson(choice.message?.content);
           if (needsEnd) {
             if (typeof obj.html !== 'string' || !END_RE.test(obj.html.trim())) throw new Error('answer cut short');
             obj.html = obj.html.trim().replace(END_RE, '');
           }
           return obj;
         } catch (e) {
-          if (++bad < 3) { note = ` (answer was incomplete, trying again: ${bad + 1}/3)`; continue; }
-          throw new Error(`The AI could not finish the step "${label}" after 3 tries. Press Translate to try again, or split the document into smaller parts.`);
+          if (++bad < 2) { note = ` (answer was incomplete, trying again)`; continue; }
+          next(`${m.id} gave an incomplete answer`); continue;
         }
       }
       const errText = await res.text();
-      if (res.status === 401 || res.status === 403 || (res.status === 400 && /api.?key/i.test(errText))) throw new Error('Your Gemini API key was rejected. Check it in Settings.');
-      if (res.status === 404) { next(`${model} is not available`); continue; }
-      if (res.status === 429 && /per.?day|PerDay/i.test(errText)) { sawDaily = true; markSpent(model); next(`free daily limit reached on ${model}`); continue; }
-      if (res.status === 429) { if (++busy < 4) { note = ` (free per-minute limit, waiting ${15 * busy} s)`; await sleep(15000 * busy); continue; } next(`${model} keeps refusing`); continue; }
-      if (res.status >= 500) { if (++busy < 3) { note = ` (Google is busy, retrying)`; await sleep(6000 * busy); continue; } next(`${model} is overloaded`); continue; }
-      throw new Error(`Google returned an error (${res.status}): ${errText.slice(0, 300)}`);
+      if (res.status === 401 || res.status === 403 || (res.status === 400 && /api.?key/i.test(errText))) throw new Error(`Your ${P.name} API key was rejected. Check it in Settings.`);
+      if (res.status === 402) { next(`${m.id} needs credits`); continue; }
+      if (res.status === 404 || res.status === 400 || res.status === 413) { next(`${m.id} cannot do this step`); continue; }
+      if (res.status === 429 && /per.?day|PerDay|free-models-per-day/i.test(errText)) {
+        sawDaily = true;
+        if (pid === 'gemini') { markSpent(m.id); next(`free daily limit reached on ${m.id}`); continue; }
+        throw new Error(LIMIT_MSG.openrouter);   // OpenRouter's free limit is for the whole account
+      }
+      if (res.status === 429) { if (++busy < 3) { note = ` (free per-minute limit, waiting ${15 * busy} s)`; await sleep(15000 * busy); continue; } next(`${m.id} keeps refusing`); continue; }
+      if (res.status >= 500) { if (++busy < 3) { note = ' (busy, retrying)'; await sleep(6000 * busy); continue; } next(`${m.id} is overloaded`); continue; }
+      throw new Error(`${P.name} returned an error (${res.status}): ${errText.slice(0, 300)}`);
     }
   } finally { clearInterval(tick); }
 }
@@ -723,7 +778,7 @@ async function readDocument() {
     content.push({ type: 'text', text: `Page ${i + 1}:` }, { type: 'image_url', image_url: { url: p.dataUrl } });
     if (p.text) content.push({ type: 'text', text: `TEXT FROM FILE for page ${i + 1}:\n${p.text.slice(0, 12000)}` });
   });
-  return askAI({ label: `Step 1 of 3: reading ${state.pages.length} page(s)`, system: READ_PROMPT, content, schema: READ_SCHEMA, needsEnd: true, effort: 'high' });
+  return askAI({ label: `Step 1 of 3: reading ${state.pages.length} page(s)`, system: READ_PROMPT, content, schema: READ_SCHEMA, needsEnd: true, effort: 'high', vision: true });
 }
 
 async function translateHtml(viHtml) {
@@ -1010,10 +1065,14 @@ async function onMakePdf() {
 
 // settings
 $('#api-key').value = store.get('apiKey', '');
+$('#or-key').value = store.get('orKey', '');
+$('#provider').value = providerId();
 $('#model').value = store.get('model', 'gemini-flash-latest');
 $('#my-terms').value = store.get('myTerms', '');
 $('#double-check').checked = store.get('doubleCheck', '1') === '1';
 $('#api-key').addEventListener('change', e => store.set('apiKey', e.target.value.trim()));
+$('#or-key').addEventListener('change', e => store.set('orKey', e.target.value.trim()));
+$('#provider').addEventListener('change', e => store.set('provider', e.target.value));
 $('#model').addEventListener('change', e => store.set('model', e.target.value.trim() || 'gemini-flash-latest'));
 $('#my-terms').addEventListener('change', e => store.set('myTerms', e.target.value));
 $('#double-check').addEventListener('change', e => store.set('doubleCheck', e.target.checked ? '1' : '0'));
@@ -1029,23 +1088,25 @@ function readLink() {
   try {
     const cfg = JSON.parse(unb64url(m[1]));
     if (cfg.k) { store.set('apiKey', cfg.k); $('#api-key').value = cfg.k; }
+    if (cfg.o) { store.set('orKey', cfg.o); $('#or-key').value = cfg.o; }
+    if (cfg.p) { store.set('provider', cfg.p); $('#provider').value = cfg.p; }
     if (cfg.t) { store.set('myTerms', cfg.t); $('#my-terms').value = cfg.t; }
-    state.fromLink = !!cfg.k;
+    state.fromLink = !!(cfg.k || cfg.o);
   } catch { status('This link is damaged. Ask for a new one.', 'err'); }
 }
 readLink();
 window.addEventListener('hashchange', readLink);
 $('#make-link').addEventListener('click', async () => {
-  const k = $('#api-key').value.trim();
-  if (!k) { status('Paste your Gemini key first, then make the link.', 'err'); return; }
-  const url = location.origin + location.pathname + '#setup=' + b64url(JSON.stringify({ k, t: $('#my-terms').value.trim() || undefined }));
+  const k = $('#api-key').value.trim(), o = $('#or-key').value.trim(), p = $('#provider').value;
+  if (!(p === 'openrouter' ? o : k)) { status(`Paste your ${PROVIDERS[p].name} key first, then make the link.`, 'err'); return; }
+  const url = location.origin + location.pathname + '#setup=' + b64url(JSON.stringify({ k: k || undefined, o: o || undefined, p, t: $('#my-terms').value.trim() || undefined }));
   const box = $('#setup-link'); box.value = url; box.hidden = false; box.select();
   if (navigator.share) { try { await navigator.share({ title: 'Translator', text: 'Translator — tap to open:', url }); return; } catch {} }
   try { await navigator.clipboard.writeText(url); status('Personal link copied. Paste it in Zalo or Messenger to your sister.', 'ok'); }
   catch { status('Copy the link in the box below and send it.', 'warn'); }
 });
-$('#forget-key').addEventListener('click', () => { store.set('apiKey', ''); $('#api-key').value = ''; status('The key was removed from this device.', 'ok'); });
-if (!store.get('apiKey', '')) { $('#settings').open = true; status('First time here: paste your free Gemini key in Settings at the bottom of the page.', 'warn'); }
+$('#forget-key').addEventListener('click', () => { store.set('apiKey', ''); store.set('orKey', ''); $('#api-key').value = ''; $('#or-key').value = ''; status('The key was removed from this device.', 'ok'); });
+if (!providerKey(providerId())) { $('#settings').open = true; status(`First time here: paste your ${PROVIDERS[providerId()].name} key in Settings at the bottom of the page.`, 'warn'); }
 
 $('#file').addEventListener('change', async e => {
   for (const id of ['#review', '#checks', '#result', '#done']) show(id, false);
@@ -1053,7 +1114,7 @@ $('#file').addEventListener('change', async e => {
   try {
     await loadFiles(e.target.files);
     // start straight away: nothing else to tap
-    if (state.pages.length && store.get('apiKey', '').trim()) { $('#status').scrollIntoView({ behavior: 'smooth', block: 'center' }); await onTranslate(); }
+    if (state.pages.length && providerKey(providerId())) { $('#status').scrollIntoView({ behavior: 'smooth', block: 'center' }); await onTranslate(); }
   } catch (err) { fail(err); }
   e.target.value = '';   // choosing the same file again starts again
 });
