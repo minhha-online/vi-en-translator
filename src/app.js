@@ -702,50 +702,320 @@ function fontsVfs() {
   return { 'Serif-Regular.ttf': read('#font-r'), 'Serif-Bold.ttf': read('#font-b'), 'Serif-Italic.ttf': read('#font-i'), 'Serif-BoldItalic.ttf': read('#font-bi') };
 }
 
+function analyzeTable(table) {
+  const rows = [...table.rows];
+  const grid = [];
+  let maxCols = 0;
+  for (let r = 0; r < rows.length; r++) {
+    grid[r] = grid[r] || [];
+    let c = 0;
+    for (const cell of [...rows[r].cells]) {
+      while (grid[r][c]) c++;
+      const cs = Math.max(1, +cell.colSpan || 1);
+      const rs = Math.max(1, +cell.rowSpan || 1);
+      for (let rr = 0; rr < rs; rr++) {
+        grid[r + rr] = grid[r + rr] || [];
+        for (let cc = 0; cc < cs; cc++) grid[r + rr][c + cc] = { cell, cs, rs, origin: rr === 0 && cc === 0 };
+      }
+      c += cs;
+    }
+    if (c > maxCols) maxCols = c;
+    for (let k = 0; k < grid[r].length; k++) if (grid[r][k] && k + 1 > maxCols) maxCols = k + 1;
+  }
+  return { rows, grid, maxCols };
+}
+
+function computeTableWidths(table, info = analyzeTable(table)) {
+  const { rows, grid, maxCols } = info;
+  if (maxCols <= 1) return ['100%'];
+  const isLayout = table.classList.contains('layout');
+  const colLen = Array(maxCols).fill(0);
+  const colMinWord = Array(maxCols).fill(2);
+  const colHasImg = Array(maxCols).fill(false);
+
+  for (let c = 0; c < maxCols; c++) {
+    const lens = [];
+    for (let r = 0; r < rows.length; r++) {
+      const slot = grid[r]?.[c];
+      if (!slot || !slot.origin || slot.cs !== 1) continue;
+      const cell = slot.cell;
+      if (cell.querySelector('img')) colHasImg[c] = true;
+      const txt = cell.textContent.replace(/\s+/g, ' ').trim();
+      if (!txt) continue;
+      lens.push(txt.length);
+      if (cell.tagName === 'TH' || txt.length <= 24) {
+        const longestWord = txt.split(/\s+/).reduce((m, w) => Math.max(m, w.length), 0);
+        colMinWord[c] = Math.max(colMinWord[c], Math.min(12, longestWord));
+      }
+    }
+    if (lens.length) {
+      lens.sort((a, b) => a - b);
+      colLen[c] = lens.length <= 4 ? lens[lens.length - 1] : lens[Math.min(lens.length - 1, Math.floor(lens.length * 0.85))];
+    }
+  }
+
+  let pcts;
+  if (isLayout && maxCols === 2) {
+    const w0 = Math.max(colLen[0], colHasImg[0] ? 18 : 10);
+    const w1 = Math.max(colLen[1], colHasImg[1] ? 18 : 10);
+    let p0 = (w0 / (w0 + w1)) * 100;
+    const minP = colLen[0] > 18 && colLen[1] > 18 ? 36 : 28;
+    p0 = Math.max(minP, Math.min(100 - minP, p0));
+    pcts = [p0, 100 - p0];
+  } else {
+    const weights = colLen.map((len, c) => Math.max(4, Math.pow(Math.max(len, colMinWord[c], colHasImg[c] ? 14 : 3), 0.72)));
+    const floors = colMinWord.map(mw => Math.min(100 / maxCols, Math.max(6, Math.min(14, mw * 1.15))));
+    pcts = Array(maxCols).fill(0);
+    const fixed = new Set();
+    let remPct = 100;
+    while (true) {
+      let remW = 0;
+      for (let c = 0; c < maxCols; c++) if (!fixed.has(c)) remW += weights[c];
+      if (!remW) break;
+      let clamped = false;
+      for (let c = 0; c < maxCols; c++) {
+        if (fixed.has(c)) continue;
+        const p = (weights[c] / remW) * remPct;
+        if (p < floors[c]) {
+          pcts[c] = floors[c];
+          remPct -= floors[c];
+          fixed.add(c);
+          clamped = true;
+        } else {
+          pcts[c] = p;
+        }
+      }
+      if (!clamped) break;
+    }
+  }
+
+  const rounded = pcts.map(p => Math.round(p * 10) / 10);
+  const diff = +(100 - rounded.reduce((a, b) => a + b, 0)).toFixed(1);
+  if (diff !== 0) {
+    let best = 0;
+    for (let i = 1; i < rounded.length; i++) if (rounded[i] > rounded[best]) best = i;
+    rounded[best] = +(rounded[best] + diff).toFixed(1);
+  }
+  return rounded.map(p => `${p}%`);
+}
+
 function htmlForPdf(html = $('#preview').innerHTML) {
   const doc = parse(html);
   for (const s of doc.querySelectorAll('span')) s.replaceWith(...s.childNodes);
+  // Keep pages flowing continuously: never force artificial page breaks
+  for (const pb of doc.querySelectorAll('div.page-break')) pb.remove();
   for (const t of doc.querySelectorAll('table')) {
-    const cols = Math.max(...[...t.rows].map(r => [...r.cells].reduce((n, c) => n + (+c.colSpan || 1), 0)), 1);
-    const layout = t.classList.contains('layout');
-    t.setAttribute('data-pdfmake', JSON.stringify({ widths: Array(cols).fill('*'), layout: layout ? 'noBorders' : undefined }));
-  }
-  for (const pb of doc.querySelectorAll('div.page-break')) {
-    const next = pb.nextElementSibling;
-    if (next) next.classList.add('pdf-pagebreak-before');
-    pb.remove();
+    const info = analyzeTable(t);
+    if (!info.maxCols) { t.remove(); continue; }
+    // Pad ragged rows so pdfMake column counts always match widths
+    for (let r = 0; r < info.rows.length; r++) {
+      let endC = info.maxCols;
+      while (endC > 0 && !info.grid[r][endC - 1]) endC--;
+      for (let k = endC; k < info.maxCols; k++) {
+        const td = doc.createElement('td');
+        td.innerHTML = '&nbsp;';
+        info.rows[r].append(td);
+      }
+    }
+    const isLayout = t.classList.contains('layout');
+    const widths = computeTableWidths(t, info);
+    let headerRows = t.tHead ? t.tHead.rows.length : 0;
+    if (!headerRows && !isLayout && info.rows.length > 1 && info.rows[0].cells.length && [...info.rows[0].cells].every(c => c.tagName === 'TH')) {
+      headerRows = 1;
+    }
+    const cfg = { widths, dontBreakRows: true, layout: isLayout ? 'docLayout' : 'docGrid' };
+    if (headerRows > 0) cfg.headerRows = headerRows;
+    t.setAttribute('data-pdfmake', JSON.stringify(cfg));
   }
   for (const td of doc.querySelectorAll('td,th')) if (!td.textContent.trim() && !td.querySelector('img')) td.innerHTML = '&nbsp;';
   return doc.body.innerHTML;
 }
 
-const FIT = [[12, 1.18, 54], [11.5, 1.15, 48], [11, 1.12, 44], [10.5, 1.1, 40], [10, 1.06, 36]];
-function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = state.baseName) {
-  const [fs, lh, mg] = FIT[level];
-  const content = htmlToPdfmake(htmlForPdf(html), {
+const FIT = [
+  // Stage 0: normal default (untouched 12pt)
+  { fs: 12, lh: 1.18, mgX: 56, mgY: 50, pGap: 4.5, hGap: 8, cellPadY: 3, tblGap: 5, imgScale: 1 },
+  // Stage 1: keep 12pt font unchanged; tighten margins, line-height & spacing first
+  { fs: 12, lh: 1.15, mgX: 48, mgY: 42, pGap: 3.5, hGap: 6, cellPadY: 2.5, tblGap: 4, imgScale: 0.95 },
+  { fs: 12, lh: 1.12, mgX: 42, mgY: 34, pGap: 2.5, hGap: 5, cellPadY: 2, tblGap: 3, imgScale: 0.9 },
+  { fs: 12, lh: 1.08, mgX: 36, mgY: 28, pGap: 2, hGap: 4, cellPadY: 1.5, tblGap: 2.5, imgScale: 0.85 },
+  // Stage 2: only if Stage 1 still overflows or leaves an orphan tail
+  { fs: 11.5, lh: 1.10, mgX: 36, mgY: 28, pGap: 2.5, hGap: 4, cellPadY: 2, tblGap: 3, imgScale: 0.85 },
+  { fs: 11, lh: 1.08, mgX: 34, mgY: 26, pGap: 2, hGap: 4, cellPadY: 1.5, tblGap: 2.5, imgScale: 0.82 },
+  { fs: 10.5, lh: 1.06, mgX: 32, mgY: 24, pGap: 2, hGap: 3.5, cellPadY: 1.5, tblGap: 2, imgScale: 0.8 },
+  { fs: 10, lh: 1.05, mgX: 30, mgY: 24, pGap: 1.5, hGap: 3, cellPadY: 1.5, tblGap: 2, imgScale: 0.78 },
+  { fs: 9.5, lh: 1.04, mgX: 28, mgY: 22, pGap: 1.5, hGap: 3, cellPadY: 1, tblGap: 2, imgScale: 0.75 },
+  { fs: 9, lh: 1.03, mgX: 28, mgY: 22, pGap: 1, hGap: 2.5, cellPadY: 1, tblGap: 1.5, imgScale: 0.72 }
+];
+
+function nodeText(n) {
+  if (!n) return '';
+  if (typeof n === 'string') return n;
+  if (Array.isArray(n)) return n.map(nodeText).join('');
+  if (typeof n.text === 'string') return n.text;
+  if (Array.isArray(n.text)) return n.text.map(nodeText).join('');
+  if (Array.isArray(n.stack)) return n.stack.map(nodeText).join('\n');
+  if (n.table?.body) return n.table.body.map(r => r.map(nodeText).join(' ')).join('\n');
+  return '';
+}
+
+function isHeadingNode(n) {
+  if (!n || n.id === '__end__' || n.table || n.unbreakable) return false;
+  if (['H1', 'H2', 'H3'].includes(n.nodeName)) return true;
+  if (n.nodeName !== 'P') return false;
+  const txt = nodeText(n).replace(/\s+/g, ' ').trim();
+  if (!txt || txt.length > 110) return false;
+  if (n.bold) return true;
+  if (Array.isArray(n.text) && n.text.length) {
+    return n.text.every(part => (typeof part === 'string' ? !part.trim() : part.bold || !String(part.text || '').trim()));
+  }
+  return false;
+}
+
+function tunePdfNodes(nodes, fit) {
+  const cellGap = Math.max(1, +(fit.pGap * 0.45).toFixed(1));
+  const fixNode = n => {
+    if (!n || typeof n !== 'object') return;
+    if (n.image && n.width) n.width = Math.max(24, Math.round(n.width * fit.imgScale));
+    if (n.table?.body) {
+      for (const row of n.table.body) {
+        for (const cell of row) {
+          if (!cell || typeof cell !== 'object') continue;
+          const list = Array.isArray(cell.stack) ? cell.stack : [cell];
+          list.forEach((ch, idx) => {
+            fixNode(ch);
+            if (ch && typeof ch === 'object' && ch.nodeName === 'P') {
+              ch.margin = [0, 0, 0, idx === list.length - 1 ? 0 : cellGap];
+            } else if (idx === list.length - 1 && ch && typeof ch === 'object' && Array.isArray(ch.margin)) {
+              ch.margin = [ch.margin[0] || 0, ch.margin[1] || 0, ch.margin[2] || 0, 0];
+            }
+          });
+        }
+      }
+    }
+    if (Array.isArray(n.stack)) for (const ch of n.stack) fixNode(ch);
+  };
+
+  for (const n of nodes) fixNode(n);
+
+  const out = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (Array.isArray(n.style) && n.style.includes('layout') && n.table?.body?.length <= 4 && nodeText(n).length <= 700) {
+      out.push({ stack: [n], unbreakable: true });
+      continue;
+    }
+    if (!n.table && n.nodeName === 'P' && /\(\s*signed(?:\s+and\s+sealed)?\s*\)/i.test(nodeText(n))) {
+      const pre = [];
+      for (let b = 0; b < 2 && out.length; b++) {
+        const prev = out[out.length - 1];
+        if (!prev || prev.nodeName !== 'P' || prev.unbreakable || nodeText(prev).trim().length > 120) break;
+        pre.unshift(out.pop());
+      }
+      const post = [];
+      for (let f = 1; f <= 2 && i + f < nodes.length; f++) {
+        const nxt = nodes[i + f];
+        if (!nxt || nxt.nodeName !== 'P' || nodeText(nxt).trim().length > 100) break;
+        post.push(nxt);
+      }
+      const group = [...pre, n, ...post];
+      const totalLen = group.reduce((s, x) => s + nodeText(x).length, 0);
+      if (totalLen <= 400) {
+        out.push({ stack: group, unbreakable: true });
+        i += post.length;
+      } else {
+        out.push(...pre, n);
+      }
+      continue;
+    }
+    if (isHeadingNode(n)) {
+      n.style = [...(Array.isArray(n.style) ? n.style : n.style ? [n.style] : []), '__heading'];
+    }
+    out.push(n);
+  }
+  out.push({ canvas: [{ type: 'rect', x: 0, y: 0, w: 0, h: 0 }], margin: [0, 0, 0, 0], id: '__end__' });
+  return out;
+}
+
+function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = state.baseName, { withMeta = false } = {}) {
+  const fit = FIT[level] || FIT[0];
+  const raw = htmlToPdfmake(htmlForPdf(html), {
     removeExtraBlanks: true,
     defaultStyles: {
-      h1: { fontSize: fs + 4, bold: true, alignment: 'center', marginTop: 10, marginBottom: 10 },
-      h2: { fontSize: fs + 1.5, bold: true, alignment: 'center', marginTop: 8, marginBottom: 6 },
-      h3: { fontSize: fs + 0.5, bold: true, marginTop: 6, marginBottom: 4 },
-      p: { marginTop: 0, marginBottom: 5 },
-      td: { marginTop: 1, marginBottom: 1 },
-      th: { bold: true, fillColor: '#f2f2f2', alignment: 'center' },
-      ul: { marginBottom: 5, marginLeft: 6 }, ol: { marginBottom: 5, marginLeft: 6 },
-      img: { alignment: 'center', marginBottom: 6 }
+      h1: { fontSize: fit.fs + 3.5, bold: true, alignment: 'center', margin: [0, fit.hGap, 0, fit.hGap] },
+      h2: { fontSize: fit.fs + 1.5, bold: true, alignment: 'center', margin: [0, +(fit.hGap * 0.85).toFixed(1), 0, fit.pGap + 1] },
+      h3: { fontSize: fit.fs + 0.5, bold: true, margin: [0, +(fit.hGap * 0.7).toFixed(1), 0, fit.pGap] },
+      p: { margin: [0, 0, 0, fit.pGap] },
+      td: { margin: [0, 0, 0, 0] },
+      th: { bold: true, fillColor: '#f2f2f2', alignment: 'center', margin: [0, 0, 0, 0] },
+      ul: { margin: [0, 0, 0, fit.pGap], marginLeft: 6 },
+      ol: { margin: [0, 0, 0, fit.pGap], marginLeft: 6 },
+      table: { margin: [0, 0, 0, fit.tblGap] },
+      img: { alignment: 'center', margin: [0, 0, 0, fit.pGap] }
     }
   });
+  const content = tunePdfNodes(raw, fit);
+  const tableLayouts = {
+    docGrid: {
+      hLineWidth: () => 0.6,
+      vLineWidth: () => 0.6,
+      hLineColor: () => '#555555',
+      vLineColor: () => '#555555',
+      paddingLeft: () => 4,
+      paddingRight: () => 4,
+      paddingTop: () => fit.cellPadY,
+      paddingBottom: () => fit.cellPadY
+    },
+    docLayout: {
+      hLineWidth: () => 0,
+      vLineWidth: () => 0,
+      paddingLeft: i => (i === 0 ? 0 : 4),
+      paddingRight: (i, node) => (i === (node.table?.widths?.length || 1) - 1 ? 0 : 4),
+      paddingTop: () => Math.max(1, +(fit.cellPadY - 0.5).toFixed(1)),
+      paddingBottom: () => Math.max(1, +(fit.cellPadY - 0.5).toFixed(1))
+    }
+  };
   pdfMake.vfs = fontsVfs();
   pdfMake.fonts = { Serif: { normal: 'Serif-Regular.ttf', bold: 'Serif-Bold.ttf', italics: 'Serif-Italic.ttf', bolditalics: 'Serif-BoldItalic.ttf' } };
+  pdfMake.tableLayouts = tableLayouts;
+  let endPos = null;
   const def = {
-    pageSize: 'A4', pageMargins: [mg + 8, mg, mg + 2, mg],
+    pageSize: 'A4',
+    pageMargins: [fit.mgX + 4, fit.mgY, fit.mgX, fit.mgY],
     info: { title: baseName + ' (English translation)' },
-    defaultStyle: { font: 'Serif', fontSize: fs, lineHeight: lh },
+    defaultStyle: { font: 'Serif', fontSize: fit.fs, lineHeight: fit.lh },
     styles: { center: { alignment: 'center' }, right: { alignment: 'right' }, justify: { alignment: 'justify' } },
     content,
-    pageBreakBefore: n => Array.isArray(n.style) ? n.style.includes('pdf-pagebreak-before') : n.style === 'pdf-pagebreak-before'
+    pageBreakBefore: (n, following, nextPage, prev) => {
+      if (n.id === '__end__') {
+        if (n.startPosition) endPos = n.startPosition;
+        return false;
+      }
+      if (
+        Array.isArray(n.style) && n.style.includes('__heading') &&
+        prev.length > 0 &&
+        following.every(x => x.id === '__end__') &&
+        nextPage.some(x => x.id !== '__end__')
+      ) {
+        return true;
+      }
+      return false;
+    }
   };
-  return new Promise((ok, fail) => { try { pdfMake.createPdf(def).getBuffer(b => ok(new Uint8Array(b))); } catch (e) { fail(e); } });
+  return new Promise((ok, fail) => {
+    try {
+      pdfMake.createPdf(def, tableLayouts).getBuffer(b => {
+        const bytes = new Uint8Array(b);
+        if (!withMeta) ok(bytes);
+        else ok({
+          bytes,
+          pageCount: endPos?.pageNumber || 1,
+          lastPageRatio: endPos ? endPos.verticalRatio : 1,
+          level,
+          fontSize: fit.fs
+        });
+      });
+    } catch (e) { fail(e); }
+  });
 }
 
 function isA4(w, h) {
@@ -770,12 +1040,32 @@ async function buildFinalPdf(ctx = null) {
   const html = ctx ? ctx.html : $('#preview').innerHTML;
   const { PDFDocument } = PDFLib;
   const out = await PDFDocument.create();
-  // shrink the English a little, if needed, so it takes no more pages than the original
-  let en;
-  for (let lv = 0; lv < FIT.length; lv++) {
-    en = await PDFDocument.load(await makeEnglishPdf(lv, html, baseName));
-    if (en.getPageCount() <= pages.length) break;
+
+  const origPages = Math.max(1, pages.length);
+  const isOrphanTail = r => r.pageCount > 1 && r.lastPageRatio < 0.16;
+  const tryLevel = async lv => {
+    const r = await makeEnglishPdf(lv, html, baseName, { withMeta: true });
+    const pdf = await PDFDocument.load(r.bytes);
+    return { ...r, pageCount: pdf.getPageCount(), pdf };
+  };
+
+  let best = await tryLevel(0);
+  if (best.pageCount > origPages || isOrphanTail(best)) {
+    const targetPages = Math.min(origPages, isOrphanTail(best) ? best.pageCount - 1 : origPages);
+    const better = (a, b) => {
+      if (a.pageCount !== b.pageCount) return a.pageCount < b.pageCount;
+      const ao = isOrphanTail(a) ? 1 : 0, bo = isOrphanTail(b) ? 1 : 0;
+      if (ao !== bo) return ao < bo;
+      return false;
+    };
+    for (let lv = 1; lv < FIT.length; lv++) {
+      const r = await tryLevel(lv);
+      if (better(r, best)) best = r;
+      if (r.pageCount <= targetPages && !isOrphanTail(r)) { best = r; break; }
+    }
   }
+  state.lastFit = { level: best.level, fontSize: best.fontSize, pageCount: best.pageCount, lastPageRatio: best.lastPageRatio };
+  const en = best.pdf;
   for (const p of await out.copyPages(en, en.getPageIndices())) out.addPage(p);
   // Vietnamese original below the English
   let orig = null;
@@ -1544,6 +1834,7 @@ $('#remake-pdf').addEventListener('click', handleMakePdfClick);
 // exposed for automated testing
 Object.assign(window.__app, {
   state, batch, textOf, loadFiles, sanitize, cleanText, numberCheck, applyFixes, buildFinalPdf, onMakePdf,
+  htmlForPdf, makeEnglishPdf, computeTableWidths,
   planFileJobs, inspectBatchJob, getCombinedChain, isSpentToday, markSpent, clearSpent, renderModelOrder, renderModelsUsed
 });
 }

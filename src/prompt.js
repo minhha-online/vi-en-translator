@@ -8,9 +8,9 @@ const STRUCTURE_RULES = `HTML FORMAT
 - Allowed tags only: h1, h2, h3, p, b, i, u, br, table, tr, td, th, ul, ol, li, img, span, div.
 - Main document title (e.g. "GIẤY CHỨNG NHẬN KẾT HÔN", "QUYẾT ĐỊNH") as <h1>. Section headings as <h2>/<h3> or <p><b>...</b></p>. Keep bold/italic/underline as in the original.
 - Alignment with class: class="center", class="right" or class="justify". Body paragraphs of letters/decisions use class="justify".
-- Things placed side by side in the original (agency name on the left and national motto on the right; wife's column and husband's column; label and value columns; recipients list on the left and signature block on the right) go in <table class="layout"><tr><td>...</td><td>...</td></tr></table>, keeping the left/right order. Put paragraphs inside the cells.
-- Real tables with visible lines go in <table class="grid"> with <th> header cells. Keep empty rows/columns of a blank form table (one empty row is enough).
-- Where a new physical page clearly starts a new form or the back side of a card/certificate, put <div class="page-break"></div>. Do not insert it when text simply continues onto the next page.
+- Use <table class="layout"><tr><td>...</td><td>...</td></tr></table> ONLY for true side-by-side blocks (agency name on the left and national motto on the right; two independent side-by-side columns like Wife and Husband; recipients list on the left and signature block on the right), keeping left/right order with paragraphs inside cells. Do NOT use a table for ordinary "Label: Value" lines or normal paragraphs — write "Label: Value" as a single <p> (e.g. <p><b>Họ và tên:</b> NGUYỄN VĂN A</p>).
+- Real bordered tables with visible grid lines go in <table class="grid"> with <thead><tr><th>...</th></tr></thead> and <tbody>. Preserve the exact column and row structure of the original: never split a single field, number, or sentence into extra rows or columns, and never break one continuous multi-page table into separate tables. Use colspan/rowspan only when cells are actually merged. Keep empty rows/columns of a blank form table (one empty row is enough).
+- Never insert <div class="page-break"></div> or artificial page breaks. Transcribe all pages as ONE continuous document in reading order. When a paragraph, list, or table continues across a physical page boundary, merge it seamlessly into the same paragraph, list, or table (and do not repeat a table header that was only repeated for page continuation).
 - No CSS, no style attributes, no markdown, no comments.`;
 
 const READ_PROMPT = `You are an expert reader of Vietnamese official, administrative and business documents.
@@ -39,7 +39,7 @@ ${STRUCTURE_RULES}
 Return JSON only, matching the schema.`;
 
 const TRANSLATE_PROMPT = `You are a professional sworn translator of Vietnamese official, administrative and business documents into English.
-You receive the exact Vietnamese transcription of one document as HTML. Return the complete English translation as HTML with EXACTLY the same tags, attributes and order: translate only the text between tags. Keep every <img ...>, every <span class="q" data-id="..."> (translate its content), every class, every <div class="page-break"></div> and the final <div class="end"></div>.
+You receive the exact Vietnamese transcription of one document as HTML. Return the complete English translation as HTML with EXACTLY the same tags, attributes and order: translate only the text between tags. Keep every <img ...>, every <span class="q" data-id="..."> (translate its content), every class, and the final <div class="end"></div>.
 
 ACCURACY
 - Translate everything; do not summarise, skip, explain or add. Copy every number exactly (IDs, document numbers, codes, phone numbers, amounts, percentages).
