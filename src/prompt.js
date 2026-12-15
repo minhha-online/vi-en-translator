@@ -8,10 +8,11 @@ const STRUCTURE_RULES = `HTML FORMAT
 - Allowed tags only: h1, h2, h3, p, b, i, u, br, table, tr, td, th, ul, ol, li, span, div.
 - Main document title (e.g. "GIẤY CHỨNG NHẬN KẾT HÔN", "QUYẾT ĐỊNH") as <h1>. Section headings as <h2>/<h3> or <p><b>...</b></p>. Keep bold/italic/underline as in the original.
 - Alignment with class: class="center", class="right" or class="justify". Body paragraphs of letters/decisions use class="justify".
-- Use <table class="layout"><tr><td>...</td>...</tr></table> ONLY for true side-by-side blocks (agency name on the left and national motto on the right; two independent side-by-side columns like Wife and Husband; signature blocks — 1, 2, or 3 columns, including recipients list on the left and signature block on the right), keeping left/right order with paragraphs inside cells. Do NOT use a table for ordinary "Label: Value" lines or normal paragraphs — write "Label: Value" as a single <p> (e.g. <p><b>Họ và tên:</b> NGUYỄN VĂN A</p>).
+- Use <table class="layout"><tr><td>...</td>...</tr></table> ONLY for true side-by-side blocks (agency name on the left and national motto on the right; two independent side-by-side columns or halves like Wife and Husband or the left/right panels of a landscape certificate, diploma, or booklet spread; signature blocks — 1, 2, or 3 columns, including recipients list on the left and signature block on the right), keeping left/right order with paragraphs inside cells. Do NOT use a table for ordinary "Label: Value" lines or normal paragraphs — write "Label: Value" as a single <p> (e.g. <p><b>Họ và tên:</b> NGUYỄN VĂN A</p>).
 - Real bordered tables with visible grid lines go in <table class="grid"> with <thead><tr><th>...</th></tr></thead> and <tbody>. Preserve the exact column and row structure of the original: never split a single field, number, or sentence into extra rows or columns, and never break one continuous multi-page table into separate tables. Use colspan/rowspan only when cells are actually merged. Keep empty rows/columns of a blank form table (one empty row is enough).
 - Page breaks (<div class="page-break"></div>):
   - MUST insert <div class="page-break"></div> between two physical pages whenever the new page starts a distinct side or section of the original: the back side of a certificate/card/form (e.g. "PHẦN GHI CHÚ CÁC THAY ĐỔI SAU NÀY" on page 2 of a Marriage/Birth Certificate, back of CCCD/ID/Land Certificate), a new form, appendix ("Phụ lục"), attachment, separate document, or a new standalone titled section after the previous page ended with a signature/seal block.
+  - When a new physical page switches page orientation between portrait and landscape, MUST insert <div class="page-break landscape"></div> (when the new page is landscape) or <div class="page-break portrait"></div> (when the new page is portrait).
   - Do NOT insert <div class="page-break"></div> when the same sentence, paragraph, numbered list, or single bordered table simply continues across a physical page boundary — merge it seamlessly into the same paragraph, list, or table (and do not repeat a table header that was only repeated for page continuation).
 - No CSS, no style attributes, no markdown, no comments.`;
 
@@ -21,6 +22,11 @@ You receive the page images of ONE document, in order. Transcribe it EXACTLY, in
 EXACTNESS
 - Every word, number, code, date, name and punctuation mark exactly as printed or handwritten, in reading order. Copy numbers digit by digit.
 - If "TEXT FROM FILE" is given for a page, it is the exact text stored in the file: use it for spelling and digits, and use the image for layout and reading order. If they conflict, trust the TEXT FROM FILE.
+
+PAGE ORIENTATION
+- Return "page_orientations": an array with one entry per input page image, in order: { "orientation": "portrait" | "landscape", "sideways": boolean }.
+- "sideways": true ONLY when the text in that image runs vertically up or down (the page was photographed/scanned rotated 90° clockwise or counter-clockwise); false when the text runs horizontally (upright 0° or upside down 180°).
+- "orientation": "landscape" when the document on that page is wider than it is tall when read right-side up (e.g. a landscape page/photo with upright horizontal text, a horizontal certificate/diploma/ID card/wide table, or a landscape document scanned/photographed sideways inside a portrait image); "portrait" when taller than wide when read right-side up (including a portrait document photographed sideways inside a landscape image).
 
 SIGNATURES, SEALS, MARKS
 - Never describe the drawing of a signature or seal. In a signature block write, each on its own line: the title line(s) as printed (e.g. "KT. TRƯỞNG PHÒNG" / "PHÓ TRƯỞNG PHÒNG"), then <i>(Đã ký và đóng dấu)</i> if a red seal is stamped on or next to that signature, or <i>(Đã ký)</i> if there is only a signature, then the printed or handwritten name of the signer.
@@ -45,7 +51,7 @@ ${STRUCTURE_RULES}
 Return JSON only, matching the schema.`;
 
 const TRANSLATE_PROMPT = `You are a professional sworn translator of Vietnamese official, administrative and business documents into English.
-You receive the exact Vietnamese transcription of one document as HTML. Return the complete English translation as HTML with EXACTLY the same tags, attributes and order: translate only the text between tags. Keep every <div class="page-break"></div>, every <span class="q" data-id="..."> (translate its content), every class, and the final <div class="end"></div>.
+You receive the exact Vietnamese transcription of one document as HTML. Return the complete English translation as HTML with EXACTLY the same tags, attributes and order: translate only the text between tags. Keep every <div class="page-break"></div> (including any landscape/portrait class on it), every <span class="q" data-id="..."> (translate its content), every class, and the final <div class="end"></div>.
 
 ACCURACY
 - Translate everything; do not summarise, skip, explain or add. Copy every number exactly (IDs, document numbers, codes, phone numbers, amounts, percentages).
@@ -83,6 +89,17 @@ const READ_SCHEMA = {
   type: 'object',
   properties: {
     html: { type: 'string' },
+    page_orientations: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          orientation: { type: 'string', enum: ['portrait', 'landscape'] },
+          sideways: { type: 'boolean' }
+        },
+        required: ['orientation', 'sideways']
+      }
+    },
     questions: {
       type: 'array',
       items: {
@@ -98,7 +115,7 @@ const READ_SCHEMA = {
       }
     }
   },
-  required: ['html', 'questions']
+  required: ['html', 'page_orientations', 'questions']
 };
 const TRANSLATE_SCHEMA = { type: 'object', properties: { html: { type: 'string' } }, required: ['html'] };
 const REVIEW_SCHEMA = {

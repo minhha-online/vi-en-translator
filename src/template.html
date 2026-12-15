@@ -97,6 +97,10 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 .add-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
 .add-row select{width:auto;min-width:120px;padding:8px 10px;font-size:14px}
 .add-row input{flex:1;min-width:170px;padding:8px 10px;font-size:14px}
+.orient-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 10px}
+.orient-row label{margin:0;font-size:14px;color:var(--mute)}
+.orient-row select{width:auto;min-width:165px;padding:6px 10px;font-size:14px}
+.paper.landscape{padding:24px 28px}
 </style>
 </head>
 <body>
@@ -176,6 +180,14 @@ details.vi{margin-top:12px;padding:12px}details.vi .paper{margin-top:10px}
 <section id="result" hidden>
   <h2 id="result-title">English translation</h2>
   <p class="hint">You can tap the text below and edit it, then press “Make PDF again”.</p>
+  <div class="orient-row">
+    <label for="pdf-orientation">PDF page orientation:</label>
+    <select id="pdf-orientation" aria-label="PDF page orientation">
+      <option value="auto">Auto</option>
+      <option value="portrait">Portrait</option>
+      <option value="landscape">Landscape</option>
+    </select>
+  </div>
   <div id="result-batch-bar" class="row" hidden>
     <button id="result-remake" type="button">Save edits &amp; remake PDF</button>
     <button id="result-close" type="button" class="sec">Close preview</button>

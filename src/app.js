@@ -9,7 +9,7 @@ const MAX_SIDE = 2000;           // pixels of the long side of each page image s
 const A4 = [595.28, 841.89];
 
 // phase: idle | working | questions | checks | done | error  (also used by automated tests)
-const state = { pages: [], source: null, baseName: 'document', questions: [], viHtml: '', pdfUrl: null, phase: 'idle', log: [] };
+const state = { pages: [], source: null, baseName: 'document', questions: [], viHtml: '', pageOrientations: [], orientationMode: 'auto', pdfUrl: null, phase: 'idle', log: [] };
 
 // ---------- small helpers ----------
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -107,13 +107,17 @@ async function loadPdf(file, onProgress = status) {
 
 async function loadImage(file) {
   const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(bmp, 0, 0, c.width, c.height);
-  return canvasToPage(c);
+  try {
+    const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    return canvasToPage(c);
+  } finally {
+    bmp.close?.();
+  }
 }
 
 // Word files: draw each page in the browser, keep the exact text for the AI
@@ -150,8 +154,12 @@ async function loadDocx(file, onProgress = status) {
     for (const [i, s] of sections.entries()) {
       onProgress(`Drawing Word page ${i + 1} of ${sections.length}…`);
       const full = await html2canvas(s, { scale: 2, backgroundColor: '#fff', logging: false, useCORS: true });
-      // a section longer than one A4 page is cut into A4-sized pieces
-      const pageH = Math.round(full.width * A4[1] / A4[0]);
+      const cs = getComputedStyle(s);
+      const cssW = parseFloat(cs.width) || full.width;
+      const cssMinH = parseFloat(cs.minHeight) || 0;
+      const isLand = cssMinH > 0 ? cssW > cssMinH + 8 : full.width > full.height;
+      // a section longer than one A4 page is cut into A4-sized pieces matching its orientation
+      const pageH = Math.round(full.width * (isLand ? A4[0] / A4[1] : A4[1] / A4[0]));
       const n = Math.max(1, Math.ceil((full.height - 8) / pageH));
       for (let k = 0; k < n; k++) {
         const h = Math.min(pageH, full.height - k * pageH);
@@ -226,7 +234,7 @@ function planFileJobs(fileList, combinePhotos = false) {
 async function loadFiles(files) {
   const res = await loadDocumentFiles(files, status);
   if (!res) return;
-  Object.assign(state, res);
+  Object.assign(state, res, { pageOrientations: resolvePageOrientations(res.pages), orientationMode: 'auto' });
   renderThumbs();
   status('');
 }
@@ -831,7 +839,58 @@ function computeTableWidths(table, info = analyzeTable(table)) {
   return rounded.map(p => `${p}%`);
 }
 
-function htmlForPdf(html = $('#preview').innerHTML) {
+function pageDimOrientation(p) {
+  return p && p.w > p.h ? 'landscape' : 'portrait';
+}
+
+function resolvePageOrientations(pages, aiOrientations = null) {
+  const list = pages || [];
+  if (!list.length) return ['portrait'];
+  return list.map((p, i) => {
+    const dim = pageDimOrientation(p);
+    const ratio = p && p.h ? p.w / p.h : 1;
+    const item = Array.isArray(aiOrientations) ? aiOrientations[i] : null;
+    const rawOrient = typeof item === 'string' ? item : item?.orientation;
+    const ai = String(rawOrient || '').toLowerCase();
+    const sideways = typeof item === 'object' && item !== null && typeof item.sideways === 'boolean' ? item.sideways : null;
+
+    // Clearly landscape image (w > h by >5%): keep landscape unless AI confirms it is a sideways portrait page.
+    if (ratio > 1.05) {
+      if (ai === 'portrait' && sideways === true) return 'portrait';
+      return 'landscape';
+    }
+    // Clearly portrait image (h > w by >5%): switch to landscape when AI sees a landscape/horizontal document or sideways scan.
+    if (ratio < 1 / 1.05) {
+      if (ai === 'landscape' || sideways === true) return 'landscape';
+      return 'portrait';
+    }
+    return (ai === 'landscape' || ai === 'portrait') ? ai : dim;
+  });
+}
+
+function orientationSummary(orients) {
+  const list = Array.isArray(orients) && orients.length ? orients : ['portrait'];
+  const allLand = list.every(o => o === 'landscape');
+  const allPort = list.every(o => o === 'portrait');
+  return allLand ? 'Landscape' : allPort ? 'Portrait' : 'Mixed';
+}
+
+function syncOrientationUI(pageOrientations, orientationMode = 'auto') {
+  const sel = $('#pdf-orientation');
+  if (sel) {
+    const autoOpt = sel.querySelector('option[value="auto"]');
+    if (autoOpt) autoOpt.textContent = `Auto (${orientationSummary(pageOrientations)})`;
+    sel.value = ['auto', 'portrait', 'landscape'].includes(orientationMode) ? orientationMode : 'auto';
+  }
+  const preview = $('#preview');
+  if (preview) {
+    const isLand = orientationMode === 'landscape'
+      || (orientationMode === 'auto' && Array.isArray(pageOrientations) && pageOrientations.includes('landscape'));
+    preview.classList.toggle('landscape', isLand);
+  }
+}
+
+function htmlForPdf(html = $('#preview').innerHTML, { pageOrientations = [], orientationMode = 'auto' } = {}) {
   const doc = parse(html);
   for (const m of doc.querySelectorAll('img,svg,picture,canvas')) {
     const p = m.closest('p,div');
@@ -863,12 +922,31 @@ function htmlForPdf(html = $('#preview').innerHTML) {
     if (headerRows > 0) cfg.headerRows = headerRows;
     t.setAttribute('data-pdfmake', JSON.stringify(cfg));
   }
+  const groups = [];
   for (const pb of [...doc.querySelectorAll('div.page-break')]) {
+    if (!pb.isConnected) continue;
+    let orient = pb.classList.contains('landscape') ? 'landscape'
+      : pb.classList.contains('portrait') ? 'portrait' : '';
+    const run = [pb];
     let next = pb.nextElementSibling;
-    while (next && next.matches('div.page-break')) next = next.nextElementSibling;
-    if (next) next.classList.add('pdf-pagebreak-before');
-    pb.remove();
+    while (next && next.matches('div.page-break')) {
+      if (next.classList.contains('landscape')) orient = 'landscape';
+      else if (next.classList.contains('portrait')) orient = 'portrait';
+      run.push(next);
+      next = next.nextElementSibling;
+    }
+    groups.push({ next, orient });
+    for (const el of run) el.remove();
   }
+  const allowMixed = orientationMode === 'auto';
+  const useFallback = allowMixed && pageOrientations.length > 1 && groups.length === pageOrientations.length - 1;
+  groups.forEach((g, idx) => {
+    if (!g.next) return;
+    g.next.classList.add('pdf-pagebreak-before');
+    if (!allowMixed) return;
+    const orient = g.orient || (useFallback ? pageOrientations[idx + 1] : '');
+    if (orient === 'landscape' || orient === 'portrait') g.next.classList.add('pdf-orient-' + orient);
+  });
   for (const td of doc.querySelectorAll('td,th')) if (!td.textContent.trim()) td.innerHTML = '&nbsp;';
   return doc.body.innerHTML;
 }
@@ -908,6 +986,14 @@ function takeBreak(n) {
   else delete n.style;
   return true;
 }
+function takeOrient(n) {
+  const o = hasStyle(n, 'pdf-orient-landscape') ? 'landscape'
+    : hasStyle(n, 'pdf-orient-portrait') ? 'portrait' : null;
+  if (!o) return null;
+  if (Array.isArray(n.style)) n.style = n.style.filter(s => s !== 'pdf-orient-landscape' && s !== 'pdf-orient-portrait');
+  else delete n.style;
+  return o;
+}
 
 function isHeadingNode(n) {
   if (!n || n.id === '__end__' || n.table || n.unbreakable) return false;
@@ -922,18 +1008,20 @@ function isHeadingNode(n) {
   return false;
 }
 
-function tunePdfNodes(nodes, fit) {
+function tunePdfNodes(nodes, fit, initialOrientation = 'portrait') {
   const cellGap = Math.max(1, +(fit.pGap * 0.45).toFixed(1));
   const sigGap = Math.round(fit.pGap * 1.8);
   const fixNode = (n, stripBreak = false) => {
     if (!n || typeof n !== 'object') return;
     if (Array.isArray(n)) { for (const ch of n) fixNode(ch, stripBreak); return; }
-    if (stripBreak) takeBreak(n);
+    if (stripBreak) { takeBreak(n); takeOrient(n); }
+    else { const o = takeOrient(n); if (o) n.pageOrientation = o; }
     if (n.table?.body) {
       for (const row of n.table.body) {
         for (const cell of row) {
           if (!cell || typeof cell !== 'object') continue;
           takeBreak(cell);
+          takeOrient(cell);
           const list = Array.isArray(cell.stack) ? cell.stack : [cell];
           list.forEach((ch, idx) => {
             fixNode(ch, true);
@@ -961,24 +1049,26 @@ function tunePdfNodes(nodes, fit) {
     const n = nodes[i];
     if (hasStyle(n, 'layout') && n.table?.body?.length <= 4 && nodeText(n).length <= 700) {
       const brk = takeBreak(n);
-      out.push({ stack: [n], unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
+      const orient = n.pageOrientation;
+      if (orient) delete n.pageOrientation;
+      out.push({ stack: [n], unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}), ...(orient ? { pageOrientation: orient } : {}) });
       continue;
     }
     if (!n.table && n.nodeName === 'P' && SIG_RE.test(nodeText(n))) {
       const align = alignOf(n);
       const pre = [];
-      if (!hasStyle(n, 'pdf-pagebreak-before')) {
+      if (!hasStyle(n, 'pdf-pagebreak-before') && !n.pageOrientation) {
         for (let b = 0; b < 2 && out.length; b++) {
           const prev = out[out.length - 1];
           if (!prev || prev.nodeName !== 'P' || prev.unbreakable || nodeText(prev).trim().length > 120 || alignOf(prev) !== align) break;
           pre.unshift(out.pop());
-          if (hasStyle(prev, 'pdf-pagebreak-before')) break;
+          if (hasStyle(prev, 'pdf-pagebreak-before') || prev.pageOrientation) break;
         }
       }
       const post = [];
       for (let f = 1; f <= 2 && i + f < nodes.length; f++) {
         const nxt = nodes[i + f];
-        if (!nxt || nxt.nodeName !== 'P' || nodeText(nxt).trim().length > 100 || hasStyle(nxt, 'pdf-pagebreak-before') || alignOf(nxt) !== align) break;
+        if (!nxt || nxt.nodeName !== 'P' || nodeText(nxt).trim().length > 100 || hasStyle(nxt, 'pdf-pagebreak-before') || nxt.pageOrientation || alignOf(nxt) !== align) break;
         if (isHeadingNode(nxt) && nodes[i + f + 1]?.table) break;
         post.push(nxt);
       }
@@ -986,7 +1076,9 @@ function tunePdfNodes(nodes, fit) {
       const totalLen = group.reduce((s, x) => s + nodeText(x).length, 0);
       if (totalLen <= 400) {
         const brk = takeBreak(group[0]);
-        out.push({ stack: group, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}) });
+        const orient = group[0].pageOrientation;
+        if (orient) delete group[0].pageOrientation;
+        out.push({ stack: group, unbreakable: true, ...(brk ? { style: ['pdf-pagebreak-before'] } : {}), ...(orient ? { pageOrientation: orient } : {}) });
         i += post.length;
       } else {
         out.push(...pre, n);
@@ -998,13 +1090,32 @@ function tunePdfNodes(nodes, fit) {
     }
     out.push(n);
   }
+  let curOrient = initialOrientation;
+  for (let i = 0; i < out.length; i++) {
+    const item = out[i];
+    const orient = item.pageOrientation;
+    if (!orient) continue;
+    if (i === 0 || orient === curOrient) {
+      delete item.pageOrientation;
+    } else {
+      takeBreak(item);
+      item.pageBreak = 'before';
+      curOrient = orient;
+    }
+  }
   out.push({ canvas: [{ type: 'rect', x: 0, y: 0, w: 0, h: 0 }], margin: [0, 0, 0, 0], id: '__end__' });
   return out;
 }
 
-function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = state.baseName, { withMeta = false } = {}) {
+function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = state.baseName, { withMeta = false, pageOrientations = null, orientationMode = 'auto' } = {}) {
   const fit = FIT[level] || FIT[0];
-  const raw = htmlToPdfmake(htmlForPdf(html), {
+  const orients = Array.isArray(pageOrientations) && pageOrientations.length
+    ? pageOrientations
+    : (state.pageOrientations.length ? state.pageOrientations : resolvePageOrientations(state.pages));
+  const initialOrientation = orientationMode === 'landscape' ? 'landscape'
+    : orientationMode === 'portrait' ? 'portrait'
+    : (orients[0] === 'landscape' ? 'landscape' : 'portrait');
+  const raw = htmlToPdfmake(htmlForPdf(html, { pageOrientations: orients, orientationMode }), {
     removeExtraBlanks: true,
     defaultStyles: {
       h1: { fontSize: fit.fs + 3.5, bold: true, alignment: 'center', margin: [0, fit.hGap, 0, fit.hGap] },
@@ -1018,7 +1129,7 @@ function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = st
       table: { margin: [0, 0, 0, fit.tblGap] }
     }
   });
-  const content = tunePdfNodes(raw, fit);
+  const content = tunePdfNodes(raw, fit, initialOrientation);
   const tableLayouts = {
     docGrid: {
       hLineWidth: () => 0.6,
@@ -1042,10 +1153,12 @@ function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = st
   pdfMake.vfs = fontsVfs();
   pdfMake.fonts = { Serif: { normal: 'Serif-Regular.ttf', bold: 'Serif-Bold.ttf', italics: 'Serif-Italic.ttf', bolditalics: 'Serif-BoldItalic.ttf' } };
   pdfMake.tableLayouts = tableLayouts;
+  const mgY = initialOrientation === 'landscape' ? Math.max(20, Math.round(fit.mgY * 0.84)) : fit.mgY;
   let endPos = null, lastPageExplicit = false;
   const def = {
     pageSize: 'A4',
-    pageMargins: [fit.mgX + 4, fit.mgY, fit.mgX, fit.mgY],
+    pageOrientation: initialOrientation,
+    pageMargins: [fit.mgX + 4, mgY, fit.mgX, mgY],
     info: { title: baseName + ' (English translation)' },
     defaultStyle: { font: 'Serif', fontSize: fit.fs, lineHeight: fit.lh },
     styles: { center: { alignment: 'center' }, right: { alignment: 'right' }, justify: { alignment: 'justify' } },
@@ -1056,7 +1169,7 @@ function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = st
       if (n.id === '__end__') {
         if (n.startPosition) {
           endPos = n.startPosition;
-          lastPageExplicit = prev.some(x => hasStyle(x, 'pdf-pagebreak-before') && x.startPosition?.pageNumber === curPage);
+          lastPageExplicit = prev.some(x => (hasStyle(x, 'pdf-pagebreak-before') || x.pageBreak === 'before') && x.startPosition?.pageNumber === curPage);
         }
         return false;
       }
@@ -1083,7 +1196,8 @@ function makeEnglishPdf(level = 0, html = $('#preview').innerHTML, baseName = st
           lastPageRatio: endPos ? endPos.verticalRatio : 1,
           lastPageExplicit,
           level,
-          fontSize: fit.fs
+          fontSize: fit.fs,
+          orientation: initialOrientation
         });
       });
     } catch (e) { fail(e); }
@@ -1110,13 +1224,17 @@ async function buildFinalPdf(ctx = null) {
   const source = ctx ? ctx.source : state.source;
   const baseName = ctx ? ctx.baseName : state.baseName;
   const html = ctx ? ctx.html : $('#preview').innerHTML;
+  const pageOrientations = ctx
+    ? (Array.isArray(ctx.pageOrientations) && ctx.pageOrientations.length ? ctx.pageOrientations : resolvePageOrientations(pages))
+    : (state.pageOrientations.length ? state.pageOrientations : resolvePageOrientations(pages));
+  const orientationMode = ctx ? (ctx.orientationMode || 'auto') : (state.orientationMode || 'auto');
   const { PDFDocument } = PDFLib;
   const out = await PDFDocument.create();
 
   const origPages = Math.max(1, pages.length);
   const isOrphanTail = r => r.pageCount > 1 && !r.lastPageExplicit && r.lastPageRatio < 0.16;
   const tryLevel = async lv => {
-    const r = await makeEnglishPdf(lv, html, baseName, { withMeta: true });
+    const r = await makeEnglishPdf(lv, html, baseName, { withMeta: true, pageOrientations, orientationMode });
     const pdf = await PDFDocument.load(r.bytes);
     return { ...r, pageCount: pdf.getPageCount(), pdf };
   };
@@ -1136,7 +1254,7 @@ async function buildFinalPdf(ctx = null) {
       if (r.pageCount <= targetPages && !isOrphanTail(r)) { best = r; break; }
     }
   }
-  state.lastFit = { level: best.level, fontSize: best.fontSize, pageCount: best.pageCount, lastPageRatio: best.lastPageRatio };
+  state.lastFit = { level: best.level, fontSize: best.fontSize, pageCount: best.pageCount, lastPageRatio: best.lastPageRatio, orientation: best.orientation };
   const en = best.pdf;
   for (const p of await out.copyPages(en, en.getPageIndices())) out.addPage(p);
   // Vietnamese original below the English
@@ -1166,6 +1284,8 @@ async function onTranslate() {
   for (const id of ['#review', '#checks', '#result', '#done', '#models-used']) show(id, false);
   try {
     const r = await readDocument();
+    state.pageOrientations = resolvePageOrientations(state.pages, r.page_orientations);
+    state.orientationMode = 'auto';
     state.viHtml = sanitize(r.html, false);
     const doc = parse(state.viHtml);
     state.questions = (r.questions || []).filter(q => doc.querySelector(`span.q[data-id="${CSS.escape(q.id)}"]`));
@@ -1193,6 +1313,7 @@ async function continueAfterQuestions() {
     }
     $('#preview').innerHTML = sanitize(en, true);
     $('#vi-preview').innerHTML = state.viHtml;
+    syncOrientationUI(state.pageOrientations, state.orientationMode);
     const nums = numberCheck(textOf(state.viHtml), textOf($('#preview').innerHTML));
     renderChecks(nums, fixInfo);
     renderModelsUsed();
@@ -1431,6 +1552,8 @@ async function processBatchJob(job) {
   renderBatch();
 
   const r = await readDocument(doc.pages, { log: job.log, onProgress: setProg });
+  job.pageOrientations = resolvePageOrientations(doc.pages, r.page_orientations);
+  job.orientationMode = 'auto';
   const viSanitized = sanitize(r.html, false);
   const viDoc = parse(viSanitized);
   const validQs = (r.questions || []).filter(q => viDoc.querySelector(`span.q[data-id="${CSS.escape(q.id)}"]`));
@@ -1455,7 +1578,7 @@ async function processBatchJob(job) {
   job.hasWarnings = job.questions.length > 0 || nums.length > 0 || fixInfo.notDone.length > 0;
 
   setProg('Making the PDF…');
-  const bytes = await buildFinalPdf({ pages: doc.pages, source: doc.source, baseName: job.baseName, html: job.enHtml });
+  const bytes = await buildFinalPdf({ pages: doc.pages, source: doc.source, baseName: job.baseName, html: job.enHtml, pageOrientations: job.pageOrientations, orientationMode: job.orientationMode });
   if (job.pdfUrl) URL.revokeObjectURL(job.pdfUrl);
   job.pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
   job.pdfFile = new File([bytes], `${job.baseName}_VI-EN.pdf`, { type: 'application/pdf' });
@@ -1539,6 +1662,8 @@ function enqueueBatchJobs(jobs) {
       progress: '',
       error: spec.initError || '',
       pageCount: 0,
+      pageOrientations: [],
+      orientationMode: 'auto',
       viHtml: '',
       enHtml: '',
       questions: [],
@@ -1570,6 +1695,7 @@ function inspectBatchJob(id) {
   show('#result-batch-bar', true);
   $('#preview').innerHTML = job.enHtml;
   $('#vi-preview').innerHTML = job.viHtml;
+  syncOrientationUI(job.pageOrientations, job.orientationMode);
   renderChecks(job.checks.nums, job.checks.fixInfo, job.questions);
   renderModelsUsed(job.log);
   show('#result', true);
@@ -1596,7 +1722,7 @@ async function remakeBatchJobPdf(job) {
     job.questionsReviewed = true;
     job.hasWarnings = nums.length > 0 || job.checks.fixInfo.notDone.length > 0;
     const doc = await loadDocumentFiles(job.files, () => {});
-    const bytes = await buildFinalPdf({ pages: doc.pages, source: doc.source, baseName: job.baseName, html: job.enHtml });
+    const bytes = await buildFinalPdf({ pages: doc.pages, source: doc.source, baseName: job.baseName, html: job.enHtml, pageOrientations: job.pageOrientations, orientationMode: job.orientationMode });
     if (job.pdfUrl) URL.revokeObjectURL(job.pdfUrl);
     job.pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     job.pdfFile = new File([bytes], `${job.baseName}_VI-EN.pdf`, { type: 'application/pdf' });
@@ -1914,11 +2040,24 @@ async function handleMakePdfClick() {
 }
 $('#make-pdf').addEventListener('click', handleMakePdfClick);
 $('#remake-pdf').addEventListener('click', handleMakePdfClick);
+$('#pdf-orientation')?.addEventListener('change', e => {
+  const mode = e.target.value;
+  if (batch.inspectId) {
+    const job = batch.items.find(j => j.id === batch.inspectId);
+    if (job) {
+      job.orientationMode = mode;
+      syncOrientationUI(job.pageOrientations, job.orientationMode);
+    }
+  } else {
+    state.orientationMode = mode;
+    syncOrientationUI(state.pageOrientations, state.orientationMode);
+  }
+});
 
 // exposed for automated testing
 Object.assign(window.__app, {
   state, batch, textOf, loadFiles, sanitize, cleanText, numberCheck, applyFixes, buildFinalPdf, onMakePdf,
-  htmlForPdf, makeEnglishPdf, computeTableWidths,
+  htmlForPdf, makeEnglishPdf, computeTableWidths, resolvePageOrientations, syncOrientationUI,
   planFileJobs, inspectBatchJob, getCombinedChain, isSpentToday, markSpent, clearSpent, renderModelOrder, renderModelsUsed
 });
 }
